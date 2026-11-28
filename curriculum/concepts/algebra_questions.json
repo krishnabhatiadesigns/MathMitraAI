@@ -1,4 +1,6 @@
 {
+  "review_status": "pending_teacher_review",
+  "review_note": "Prototype-authored items with programmatically checked answer keys; human pedagogical review is pending.",
   "questions": [
     {
       "id": "alg-001",
@@ -8,7 +10,12 @@
       "answer": "x + 5",
       "options": ["x - 5", "5x", "x + 5", "x/5"],
       "visual": null,
-      "explanation": "Five more than x means add 5: x + 5."
+      "explanation": "Five more than x means add 5: x + 5.",
+      "distractor_tags": {
+        "x - 5": "used_subtraction_for_more_than",
+        "5x": "interpreted_more_than_as_multiplication",
+        "x/5": "interpreted_more_than_as_division"
+      }
     },
     {
       "id": "alg-002",
@@ -18,7 +25,12 @@
       "answer": "5",
       "options": ["4", "5", "13", "36"],
       "visual": null,
-      "explanation": "Subtract 4 from both sides: x = 9 - 4 = 5."
+      "explanation": "Subtract 4 from both sides: x = 9 - 4 = 5.",
+      "distractor_tags": {
+        "4": "copied_additive_constant_as_solution",
+        "13": "added_constant_instead_of_subtracting",
+        "36": "multiplied_both_sides_by_constant"
+      }
     },
     {
       "id": "alg-003",
@@ -28,7 +40,192 @@
       "answer": "6",
       "options": ["2", "6", "18", "54"],
       "visual": null,
-      "explanation": "Add 6 to both sides to get 3x = 18, then divide by 3 to get x = 6."
+      "explanation": "Add 6 to both sides to get 3x = 18, then divide by 3 to get x = 6.",
+      "distractor_tags": {
+        "2": "divided_constant_by_coefficient_before_adding",
+        "18": "stopped_before_dividing_by_coefficient",
+        "54": "multiplied_instead_of_dividing"
+      }
+    },
+    {
+      "id": "alg-004",
+      "concept_id": "algebraic-expressions",
+      "difficulty": "foundation",
+      "prompt": "Write an expression for twice x, then add 3.",
+      "answer": "2x + 3",
+      "options": ["2x + 3", "2(x + 3)", "x + 5", "3x + 2"],
+      "visual": null,
+      "explanation": "Twice x is 2x; adding 3 gives 2x + 3.",
+      "distractor_tags": {
+        "2(x + 3)": "distributed_addition_inside_parentheses",
+        "x + 5": "added_coefficients_to_constant",
+        "3x + 2": "swapped_coefficient_and_constant"
+      }
+    },
+    {
+      "id": "alg-005",
+      "concept_id": "algebraic-expressions",
+      "difficulty": "application",
+      "prompt": "Simplify 4a + 3a.",
+      "answer": "7a",
+      "options": ["7a", "7a^2", "12a", "a"],
+      "visual": null,
+      "explanation": "Combine like terms by adding coefficients: 4a + 3a = 7a.",
+      "distractor_tags": {
+        "7a^2": "added_exponents_for_like_terms",
+        "12a": "multiplied_coefficients",
+        "a": "combined_like_terms_without_coefficients"
+      }
+    },
+    {
+      "id": "alg-006",
+      "concept_id": "algebraic-expressions",
+      "difficulty": "advanced",
+      "prompt": "Expand 2(x + 3).",
+      "answer": "2x + 6",
+      "options": ["2x + 6", "2x + 3", "x + 6", "2x + 5"],
+      "visual": null,
+      "explanation": "Distribute 2 to both terms: 2*x + 2*3 = 2x + 6.",
+      "distractor_tags": {
+        "2x + 3": "distributed_to_only_one_term",
+        "x + 6": "dropped_coefficient_on_variable",
+        "2x + 5": "added_coefficient_and_constant"
+      }
+    },
+    {
+      "id": "alg-007",
+      "concept_id": "algebraic-expressions",
+      "difficulty": "application",
+      "prompt": "Simplify 2x + 3 + 4x.",
+      "answer": "6x + 3",
+      "options": ["6x + 3", "9x", "6x + 7", "8x + 3"],
+      "visual": null,
+      "explanation": "Combine the x terms, 2x + 4x = 6x, and keep the constant 3.",
+      "distractor_tags": {
+        "9x": "combined_constant_with_variable_terms",
+        "6x + 7": "added_constant_to_variable_coefficient",
+        "8x + 3": "multiplied_variable_coefficients"
+      }
+    },
+    {
+      "id": "alg-008",
+      "concept_id": "one-step-linear-equations",
+      "difficulty": "foundation",
+      "prompt": "Solve x - 7 = 2.",
+      "answer": "9",
+      "options": ["9", "-5", "5", "14"],
+      "visual": null,
+      "explanation": "Add 7 to both sides: x = 2 + 7 = 9.",
+      "distractor_tags": {
+        "-5": "subtracted_seven_again",
+        "5": "subtracted_two_from_seven",
+        "14": "multiplied_sides_instead_of_adding_inverse"
+      }
+    },
+    {
+      "id": "alg-009",
+      "concept_id": "one-step-linear-equations",
+      "difficulty": "foundation",
+      "prompt": "Solve 4x = 20.",
+      "answer": "5",
+      "options": ["5", "16", "80", "4"],
+      "visual": null,
+      "explanation": "Divide both sides by 4 to get x = 5.",
+      "distractor_tags": {
+        "16": "subtracted_coefficient_instead_of_dividing",
+        "80": "multiplied_by_coefficient",
+        "4": "copied_coefficient_as_solution"
+      }
+    },
+    {
+      "id": "alg-010",
+      "concept_id": "one-step-linear-equations",
+      "difficulty": "application",
+      "prompt": "Solve x/3 = 4.",
+      "answer": "12",
+      "options": ["12", "7", "1", "4/3"],
+      "visual": null,
+      "explanation": "Multiply both sides by 3 to get x = 12.",
+      "distractor_tags": {
+        "7": "added_denominator_instead_of_multiplying",
+        "1": "divided_by_denominator_again",
+        "4/3": "divided_right_side_by_denominator"
+      }
+    },
+    {
+      "id": "alg-011",
+      "concept_id": "one-step-linear-equations",
+      "difficulty": "advanced",
+      "prompt": "Solve 2x + 5 = 13.",
+      "answer": "4",
+      "options": ["4", "9", "8", "18"],
+      "visual": null,
+      "explanation": "Subtract 5 to get 2x = 8, then divide by 2 to get x = 4.",
+      "distractor_tags": {
+        "9": "added_five_instead_of_subtracting",
+        "8": "stopped_before_dividing_by_coefficient",
+        "18": "added_five_to_both_sides"
+      }
+    },
+    {
+      "id": "alg-012",
+      "concept_id": "linear-equations",
+      "difficulty": "foundation",
+      "prompt": "Solve 5x - 2 = 18.",
+      "answer": "4",
+      "options": ["4", "3", "20", "16"],
+      "visual": null,
+      "explanation": "Add 2 to both sides, then divide 20 by 5: x = 4.",
+      "distractor_tags": {
+        "3": "subtracted_two_instead_of_adding",
+        "20": "stopped_before_dividing_by_coefficient",
+        "16": "subtracted_two_from_right_side"
+      }
+    },
+    {
+      "id": "alg-013",
+      "concept_id": "linear-equations",
+      "difficulty": "application",
+      "prompt": "Solve 3(x + 2) = 15.",
+      "answer": "3",
+      "options": ["3", "7", "5", "9"],
+      "visual": null,
+      "explanation": "Divide both sides by 3 to get x + 2 = 5, then subtract 2.",
+      "distractor_tags": {
+        "7": "added_two_instead_of_subtracting",
+        "5": "stopped_after_dividing_by_coefficient",
+        "9": "added_two_after_dividing"
+      }
+    },
+    {
+      "id": "alg-014",
+      "concept_id": "linear-equations",
+      "difficulty": "application",
+      "prompt": "Solve 2x - 7 = 9.",
+      "answer": "8",
+      "options": ["8", "1", "16", "2"],
+      "visual": null,
+      "explanation": "Add 7 to both sides, then divide 16 by 2.",
+      "distractor_tags": {
+        "1": "subtracted_seven_again",
+        "16": "stopped_before_dividing_by_coefficient",
+        "2": "copied_coefficient_as_solution"
+      }
+    },
+    {
+      "id": "alg-015",
+      "concept_id": "linear-equations",
+      "difficulty": "advanced",
+      "prompt": "Solve 4x + 3 = 19.",
+      "answer": "4",
+      "options": ["4", "5.5", "16", "22"],
+      "visual": null,
+      "explanation": "Subtract 3 to get 4x = 16, then divide by 4.",
+      "distractor_tags": {
+        "5.5": "divided_before_subtracting_constant",
+        "16": "stopped_before_dividing_by_coefficient",
+        "22": "added_constant_instead_of_subtracting"
+      }
     }
   ]
 }

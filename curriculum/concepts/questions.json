@@ -1,4 +1,6 @@
 {
+  "review_status": "pending_teacher_review",
+  "review_note": "Prototype-authored items with programmatically checked answer keys; human pedagogical review is pending.",
   "questions": [
     {
       "id": "frac-001",
@@ -8,7 +10,12 @@
       "answer": "1/4",
       "options": ["1/4", "1/3", "1/2", "3/4"],
       "visual": "● ○ ○ ○",
-      "explanation": "One out of four equal circles is shaded, so the fraction is 1/4."
+      "explanation": "One out of four equal circles is shaded, so the fraction is 1/4.",
+      "distractor_tags": {
+        "1/3": "counted_three_unshaded_parts",
+        "1/2": "counted_half_the_whole",
+        "3/4": "counted_unshaded_parts"
+      }
     },
     {
       "id": "frac-002",
@@ -18,7 +25,12 @@
       "answer": "2/4",
       "options": ["2/4", "1/4", "3/4", "2/3"],
       "visual": null,
-      "explanation": "Multiplying both numerator and denominator of 1/2 by 2 gives 2/4."
+      "explanation": "Multiplying both numerator and denominator of 1/2 by 2 gives 2/4.",
+      "distractor_tags": {
+        "1/4": "changed_denominator_only",
+        "3/4": "added_to_numerator_only",
+        "2/3": "changed_denominator_by_one"
+      }
     },
     {
       "id": "frac-003",
@@ -28,7 +40,12 @@
       "answer": "6",
       "options": ["5", "6", "7", "8"],
       "visual": null,
-      "explanation": "The denominator doubled from 5 to 10, so the numerator also doubles from 3 to 6."
+      "explanation": "The denominator doubled from 5 to 10, so the numerator also doubles from 3 to 6.",
+      "distractor_tags": {
+        "5": "added_denominator_difference_to_numerator",
+        "7": "added_one_instead_of_scaling",
+        "8": "added_denominator_to_numerator"
+      }
     },
     {
       "id": "frac-004",
@@ -38,7 +55,12 @@
       "answer": "3/4",
       "options": ["1/6", "2/6", "2/4", "3/4"],
       "visual": null,
-      "explanation": "Rewrite 1/2 as 2/4, then add: 1/4 + 2/4 = 3/4."
+      "explanation": "Rewrite 1/2 as 2/4, then add: 1/4 + 2/4 = 3/4.",
+      "distractor_tags": {
+        "1/6": "added_numerators_and_denominators",
+        "2/6": "added_numerators_without_common_denominator",
+        "2/4": "added_only_one_numerator"
+      }
     },
     {
       "id": "frac-005",
@@ -48,7 +70,192 @@
       "answer": "1/2",
       "options": ["1/9", "1/3", "1/2", "2/9"],
       "visual": null,
-      "explanation": "Rewrite 1/3 as 2/6, then 2/6 + 1/6 = 3/6 = 1/2."
+      "explanation": "Rewrite 1/3 as 2/6, then 2/6 + 1/6 = 3/6 = 1/2.",
+      "distractor_tags": {
+        "1/9": "multiplied_terms_instead_of_adding",
+        "1/3": "added_only_one_numerator",
+        "2/9": "added_numerators_and_denominators"
+      }
+    },
+    {
+      "id": "frac-006",
+      "concept_id": "fractions-understanding",
+      "difficulty": "foundation",
+      "prompt": "A strip is split into 5 equal parts and 2 are shaded. What fraction is shaded?",
+      "answer": "2/5",
+      "options": ["2/5", "2/3", "3/5", "5/2"],
+      "visual": null,
+      "explanation": "Two of the five equal parts are shaded, so the fraction is 2/5.",
+      "distractor_tags": {
+        "2/3": "counted_only_shaded_and_unshaded_groups",
+        "3/5": "counted_unshaded_parts",
+        "5/2": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-007",
+      "concept_id": "fractions-understanding",
+      "difficulty": "application",
+      "prompt": "Which fraction names 3 of 8 equal parts?",
+      "answer": "3/8",
+      "options": ["3/8", "8/3", "3/5", "5/8"],
+      "visual": null,
+      "explanation": "The numerator counts selected parts and the denominator counts all equal parts.",
+      "distractor_tags": {
+        "8/3": "reversed_numerator_and_denominator",
+        "3/5": "used_unselected_parts_as_whole",
+        "5/8": "subtracted_selected_parts_from_total"
+      }
+    },
+    {
+      "id": "frac-008",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "foundation",
+      "prompt": "Which fraction is equivalent to 2/3?",
+      "answer": "4/6",
+      "options": ["4/6", "3/4", "2/6", "4/5"],
+      "visual": null,
+      "explanation": "Multiplying numerator and denominator by 2 gives 4/6.",
+      "distractor_tags": {
+        "3/4": "added_one_to_both_terms",
+        "2/6": "changed_denominator_only",
+        "4/5": "changed_denominator_by_one"
+      }
+    },
+    {
+      "id": "frac-009",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "application",
+      "prompt": "Complete: 3/4 = 12/?",
+      "answer": "16",
+      "options": ["16", "9", "12", "15"],
+      "visual": null,
+      "explanation": "The numerator is multiplied by 4, so multiply the denominator 4 by 4 to get 16.",
+      "distractor_tags": {
+        "9": "added_numerator_change_to_denominator",
+        "12": "copied_numerator_as_denominator",
+        "15": "added_three_instead_of_scaling"
+      }
+    },
+    {
+      "id": "frac-010",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "advanced",
+      "prompt": "Simplify 12/18 to lowest terms.",
+      "answer": "2/3",
+      "options": ["2/3", "4/6", "6/9", "3/2"],
+      "visual": null,
+      "explanation": "Divide numerator and denominator by their greatest common divisor, 6.",
+      "distractor_tags": {
+        "4/6": "stopped_before_lowest_terms",
+        "6/9": "divided_by_two_only",
+        "3/2": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-011",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "foundation",
+      "prompt": "Find 1/3 + 1/3.",
+      "answer": "2/3",
+      "options": ["2/3", "2/6", "1/6", "1/3"],
+      "visual": null,
+      "explanation": "The denominators already match, so add the numerators and keep the denominator.",
+      "distractor_tags": {
+        "2/6": "added_denominators",
+        "1/6": "multiplied_numerators_and_denominators",
+        "1/3": "added_only_one_numerator"
+      }
+    },
+    {
+      "id": "frac-012",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "application",
+      "prompt": "Find 2/5 + 1/10.",
+      "answer": "1/2",
+      "options": ["1/2", "3/15", "3/10", "2/15"],
+      "visual": null,
+      "explanation": "Rewrite 2/5 as 4/10, then 4/10 + 1/10 = 5/10 = 1/2.",
+      "distractor_tags": {
+        "3/15": "added_numerators_and_denominators",
+        "3/10": "added_numerators_without_equivalent_fraction",
+        "2/15": "used_only_first_numerator"
+      }
+    },
+    {
+      "id": "frac-013",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "advanced",
+      "prompt": "Find 3/8 + 1/4 in simplest form.",
+      "answer": "5/8",
+      "options": ["5/8", "4/12", "4/8", "1/2"],
+      "visual": null,
+      "explanation": "Rewrite 1/4 as 2/8, then add 3/8 + 2/8 = 5/8.",
+      "distractor_tags": {
+        "4/12": "added_numerators_and_denominators",
+        "4/8": "added_only_first_numerator",
+        "1/2": "subtracted_instead_of_adding"
+      }
+    },
+    {
+      "id": "frac-014",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "foundation",
+      "prompt": "Find 1/6 + 1/3.",
+      "answer": "1/2",
+      "options": ["1/2", "2/9", "2/6", "1/9"],
+      "visual": null,
+      "explanation": "Rewrite 1/3 as 2/6, then 1/6 + 2/6 = 3/6 = 1/2.",
+      "distractor_tags": {
+        "2/9": "added_numerators_and_denominators",
+        "2/6": "changed_denominator_without_scaling_numerator",
+        "1/9": "multiplied_terms_instead_of_adding"
+      }
+    },
+    {
+      "id": "frac-015",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "application",
+      "prompt": "Find 2/3 + 1/6.",
+      "answer": "5/6",
+      "options": ["5/6", "3/9", "3/6", "1/2"],
+      "visual": null,
+      "explanation": "Rewrite 2/3 as 4/6, then add 4/6 + 1/6 = 5/6.",
+      "distractor_tags": {
+        "3/9": "added_numerators_and_denominators",
+        "3/6": "added_numerators_without_common_denominator",
+        "1/2": "subtracted_instead_of_adding"
+      }
+    },
+    {
+      "id": "frac-016",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "advanced",
+      "prompt": "Find 5/12 + 1/8.",
+      "answer": "13/24",
+      "options": ["13/24", "6/20", "6/24", "11/24"],
+      "visual": null,
+      "explanation": "Use denominator 24: 5/12 = 10/24 and 1/8 = 3/24, giving 13/24.",
+      "distractor_tags": {
+        "6/20": "added_numerators_and_denominators",
+        "6/24": "added_numerators_without_scaling",
+        "11/24": "scaled_only_one_fraction"
+      }
+    },
+    {
+      "id": "frac-017",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "application",
+      "prompt": "Find 1/2 + 2/5.",
+      "answer": "9/10",
+      "options": ["9/10", "3/7", "3/10", "7/10"],
+      "visual": null,
+      "explanation": "Rewrite 1/2 as 5/10 and 2/5 as 4/10, then add to get 9/10.",
+      "distractor_tags": {
+        "3/7": "added_numerators_and_denominators",
+        "3/10": "added_numerators_without_scaling",
+        "7/10": "subtracted_one_numerator"
+      }
     }
   ]
 }

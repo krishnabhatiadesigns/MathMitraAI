@@ -11,7 +11,30 @@ from .database import get_db
 from .models import User
 
 
-SECRET_KEY = os.getenv("MATHMITRA_SECRET_KEY", "development-only-change-me")
+DEVELOPMENT_SECRET_KEY = "mathmitra-local-development-only"
+
+
+def get_secret_key() -> str:
+    secret_key = os.getenv("MATHMITRA_SECRET_KEY")
+    environment = os.getenv("MATHMITRA_ENV", "development").lower()
+    if secret_key:
+        return secret_key
+    if environment in {"development", "test", "testing"}:
+        return DEVELOPMENT_SECRET_KEY
+    raise RuntimeError(
+        "MATHMITRA_SECRET_KEY must be configured outside development."
+    )
+
+
+def validate_secret_configuration() -> None:
+    secret_key = os.getenv("MATHMITRA_SECRET_KEY")
+    environment = os.getenv("MATHMITRA_ENV", "development").lower()
+    if environment not in {"development", "test", "testing"} and not secret_key:
+        raise RuntimeError(
+            "MATHMITRA_SECRET_KEY must be configured outside development."
+        )
+    if secret_key is not None and len(secret_key) < 32:
+        raise RuntimeError("MATHMITRA_SECRET_KEY must be at least 32 characters.")
 
 
 def hash_password(password: str) -> str:
@@ -62,7 +85,7 @@ def create_access_token(user_id: str) -> str:
     )
     signing_input = f"{header}.{payload}"
     signature = hmac.new(
-        SECRET_KEY.encode(),
+        get_secret_key().encode(),
         signing_input.encode(),
         hashlib.sha256,
     ).digest()
@@ -81,7 +104,7 @@ def get_current_user(
         header_text, payload_text, signature_text = token.split(".")
         signing_input = f"{header_text}.{payload_text}"
         expected = hmac.new(
-            SECRET_KEY.encode(),
+            get_secret_key().encode(),
             signing_input.encode(),
             hashlib.sha256,
         ).digest()

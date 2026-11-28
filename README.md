@@ -30,14 +30,26 @@ The initial foundation includes:
 - Added international concept mappings, class progress and teacher interventions.
 - Added Apify-backed YouTube companion search with valid embed IDs, compatibility
   ranking and cached unverified results.
-- Added Tesseract OCR upload checking for solution photos and screenshots.
+- Added authenticated per-line OCR transcription with editable LaTeX, KaTeX
+  previews, bounding boxes, and conservative symbolic step verification.
+- Added Socratic hint levels, SymPy-checked topic examples, confidence capture,
+  and a persisted student Bug Bank.
+- Added routed learning and teacher workspaces, topic-level class summaries,
+  misconception-pattern tiles, and a code-checked remedial worksheet flow.
+- Expanded the prototype question chain to 32 uniquely identified items with
+  difficulty and misconception tags; answer checks pass, but educator review
+  remains pending.
 
 This is a working prototype foundation, not a complete learning product.
-A trained synthetic misconception prototype, Groq tutor, student persistence,
-teacher role protection and demo dashboards are implemented. Real validated
-curriculum coverage, full teacher class operations and curated videos remain
-pending. The curriculum profiles and question bank are prototype examples,
-not claims of official syllabus coverage.
+A synthetic-only misconception classifier, Groq tutor, student persistence,
+teacher class progress/intervention workflows and demo dashboards are
+implemented. Real teacher-labeled ML evidence and human-reviewed curriculum
+coverage remain pending. The curriculum profiles and question bank are
+prototype examples, not claims of official syllabus coverage.
+OCR exact-match performance on real handwritten work has not been measured;
+the generated-image OCR test uses a mocked provider and is not an accuracy
+claim. Question answer keys have programmatic checks, but the question bank is
+explicitly marked pending educator review.
 
 ## Run locally
 

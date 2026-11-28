@@ -1,0 +1,1395 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
+import katex from "katex";
+import "katex/dist/katex.min.css";
+
+type CurriculumProfile = {
+  id: string;
+  name: string;
+  region: string;
+  status: "prototype" | "planned";
+};
+
+type ProfilesResponse = {
+  profiles: CurriculumProfile[];
+};
+
+type Concept = {
+  id: string;
+  name: string;
+  description: string;
+  educational_level: string;
+  difficulty: string;
+  prerequisites: string[];
+};
+
+type AssessmentQuestion = {
+  id: string;
+  concept_id: string;
+  difficulty: string;
+  prompt: string;
+  options: string[];
+  visual: string | null;
+};
+
+type AssessmentAnswer = {
+  correct: boolean;
+  explanation: string;
+  question: AssessmentQuestion | null;
+  remaining: number;
+  complete: boolean;
+  confidence_pattern: string;
+};
+
+type AssessmentResult = {
+  score_percent: number;
+  mastery_band: "needs_foundation" | "developing" | "secure";
+  prerequisites_to_review: Concept[];
+};
+
+type AuthUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: "student" | "teacher";
+  curriculum_profile_id: string;
+  educational_level: string;
+};
+
+type AuthResponse = {
+  access_token: string;
+  user: AuthUser;
+};
+
+type StudentDashboard = {
+  user: AuthUser;
+  assessments_completed: number;
+  average_score: number;
+  recent_assessments: AssessmentResult[];
+  weak_concepts: string[];
+};
+
+type BugBankResponse = {
+  entries: {
+    concept_id: string;
+    concept_name: string;
+    error_tag: string;
+    first_seen: string;
+    last_seen: string;
+    count: number;
+    status: "persisting" | "improving" | "resolved" | "reappeared";
+  }[];
+  confidence_patterns: Record<string, number>;
+};
+
+type TutorResponse = {
+  answer: string;
+  source: "groq" | "reviewed_fallback";
+  uncertainty_notice: string;
+  suggested_practice: string[];
+  hint_level: "nudge" | "concept_hint" | "worked_step" | "full_solution";
+  solution_steps: string[];
+  steps_verified: boolean;
+};
+
+type DemoStudent = {
+  demonstration: true;
+  name: string;
+  curriculum_profile_id: string;
+  educational_level: string;
+  weak_concepts: string[];
+};
+
+type DemoTeacher = {
+  demonstration: true;
+  student_count: number;
+  assessments_completed: number;
+  average_score: number;
+  common_weak_concepts: string[];
+};
+
+type TeacherDashboard = {
+  demonstration: boolean;
+  student_count: number;
+  assessments_completed: number;
+  average_score: number;
+  common_weak_concepts: string[];
+};
+
+type VideoRecommendation = {
+  topic: string;
+  educational_level: string;
+  title: string | null;
+  source: string | null;
+  embed_url: string | null;
+  review_status: "reviewed" | "unverified" | "unavailable";
+  compatibility_score: number;
+};
+
+type VideoRecommendationsResponse = {
+  recommendations: VideoRecommendation[];
+  notice: string;
+};
+
+type OCRLine = {
+  line_id: string;
+  latex: string;
+  confidence: number | null;
+  bbox: { x: number; y: number; width: number; height: number };
+  confirmed: boolean;
+};
+
+type VerifiedLine = {
+  line_id: string;
+  latex: string;
+  status: "valid" | "invalid" | "unverifiable";
+  message: string;
+  error_hypotheses: string[];
+};
+
+export default function HomePage() {
+  const [profiles, setProfiles] = useState<CurriculumProfile[]>([]);
+  const [concepts, setConcepts] = useState<Concept[]>([]);
+  const [apiStatus, setApiStatus] = useState<"loading" | "connected" | "offline">(
+    "loading",
+  );
+  const [assessmentQuestion, setAssessmentQuestion] =
+    useState<AssessmentQuestion | null>(null);
+  const [assessmentId, setAssessmentId] = useState("");
+  const [assessmentOwnerToken, setAssessmentOwnerToken] = useState("");
+  const [assessmentFeedback, setAssessmentFeedback] = useState("");
+  const [selectedAssessmentAnswer, setSelectedAssessmentAnswer] = useState("");
+  const [assessmentConfidence, setAssessmentConfidence] = useState<number | null>(
+    null,
+  );
+  const [assessmentResult, setAssessmentResult] =
+    useState<AssessmentResult | null>(null);
+  const [assessmentLoading, setAssessmentLoading] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authToken, setAuthToken] = useState(
+    () => localStorage.getItem("mathmitra_token") ?? "",
+  );
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
+  const [studentDashboard, setStudentDashboard] =
+    useState<StudentDashboard | null>(null);
+  const [bugBank, setBugBank] = useState<BugBankResponse | null>(null);
+  const [tutorQuestion, setTutorQuestion] = useState(
+    "How do I add 1/4 and 1/2?",
+  );
+  const [tutorResult, setTutorResult] = useState<TutorResponse | null>(null);
+  const [tutorLoading, setTutorLoading] = useState(false);
+  const [selectedTopic, setSelectedTopic] = useState("adding-unlike-fractions");
+  const [demoStudent, setDemoStudent] = useState<DemoStudent | null>(null);
+  const [demoTeacher, setDemoTeacher] = useState<DemoTeacher | null>(null);
+  const [teacherDashboard, setTeacherDashboard] =
+    useState<TeacherDashboard | null>(null);
+  const [videoRecommendations, setVideoRecommendations] =
+    useState<VideoRecommendation[]>([]);
+  const [videoNotice, setVideoNotice] = useState(
+    "Search for a compatible explanation.",
+  );
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [ocrFile, setOcrFile] = useState<File | null>(null);
+  const [ocrLines, setOcrLines] = useState<OCRLine[]>([]);
+  const [verifiedLines, setVerifiedLines] = useState<VerifiedLine[]>([]);
+  const [ocrNotice, setOcrNotice] = useState("");
+  const [ocrLoading, setOcrLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadFoundationData() {
+      try {
+        const [healthResponse, profilesResponse] = await Promise.all([
+          fetch("/api/v1/health"),
+          fetch("/api/v1/curriculum/profiles"),
+        ]);
+        const conceptsResponse = await fetch("/api/v1/curriculum/concepts");
+        if (
+          !healthResponse.ok ||
+          !profilesResponse.ok ||
+          !conceptsResponse.ok
+        ) {
+          throw new Error("The MathMitra API returned an error.");
+        }
+
+        const profileData = (await profilesResponse.json()) as ProfilesResponse;
+        const conceptData = (await conceptsResponse.json()) as { concepts: Concept[] };
+        if (active) {
+          setProfiles(profileData.profiles);
+          setConcepts(conceptData.concepts);
+          setApiStatus("connected");
+        }
+      } catch {
+        if (active) {
+          setApiStatus("offline");
+        }
+      }
+    }
+
+    void loadFoundationData();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authToken) {
+      setAuthUser(null);
+      setStudentDashboard(null);
+      setBugBank(null);
+      setTeacherDashboard(null);
+      return;
+    }
+
+    let active = true;
+    async function loadAccount() {
+      try {
+        const headers = { Authorization: `Bearer ${authToken}` };
+        const [meResponse, dashboardResponse] = await Promise.all([
+          fetch("/api/v1/auth/me", { headers }),
+          fetch("/api/v1/student/dashboard", { headers }),
+        ]);
+        if (!meResponse.ok) {
+          throw new Error("Session is no longer valid.");
+        }
+        const user = (await meResponse.json()) as AuthUser;
+        if (active) {
+          setAuthUser(user);
+          if (user.role === "teacher") {
+            const teacherResponse = await fetch(
+              "/api/v1/teacher/dashboard",
+              { headers },
+            );
+            if (teacherResponse.ok) {
+              setTeacherDashboard(
+                (await teacherResponse.json()) as TeacherDashboard,
+              );
+            }
+            setStudentDashboard(null);
+          } else {
+            if (dashboardResponse.ok) {
+              setStudentDashboard(
+                (await dashboardResponse.json()) as StudentDashboard,
+              );
+            }
+            const bugBankResponse = await fetch(
+              "/api/v1/student/bug-bank",
+              { headers },
+            );
+            if (bugBankResponse.ok) {
+              setBugBank((await bugBankResponse.json()) as BugBankResponse);
+            }
+            setTeacherDashboard(null);
+          }
+        }
+      } catch {
+        if (active) {
+          localStorage.removeItem("mathmitra_token");
+          setAuthToken("");
+          setAuthUser(null);
+          setStudentDashboard(null);
+        }
+      }
+    }
+
+    void loadAccount();
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadDemoData() {
+      try {
+        const [studentResponse, teacherResponse] = await Promise.all([
+          fetch("/api/v1/demo/student"),
+          fetch("/api/v1/demo/teacher"),
+        ]);
+        if (studentResponse.ok && teacherResponse.ok && active) {
+          setDemoStudent((await studentResponse.json()) as DemoStudent);
+          setDemoTeacher((await teacherResponse.json()) as DemoTeacher);
+        }
+      } catch {
+        // The demo cards remain hidden if the API is unavailable.
+      }
+    }
+    void loadDemoData();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function submitAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAuthMessage("");
+    try {
+      const body =
+        authMode === "register"
+          ? {
+              name: authName,
+              email: authEmail,
+              password: authPassword,
+              role: "student",
+            }
+          : { email: authEmail, password: authPassword };
+      const response = await fetch(
+        authMode === "register"
+          ? "/api/v1/auth/register"
+          : "/api/v1/auth/login",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      const data = (await response.json()) as AuthResponse & { detail?: string };
+      if (!response.ok) {
+        throw new Error(data.detail ?? "Account access failed.");
+      }
+      localStorage.setItem("mathmitra_token", data.access_token);
+      setAuthToken(data.access_token);
+      setAuthUser(data.user);
+      setAuthOpen(false);
+      setAuthPassword("");
+    } catch (error) {
+      setAuthMessage(
+        error instanceof Error ? error.message : "Account access failed.",
+      );
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem("mathmitra_token");
+    setAuthToken("");
+    setAuthUser(null);
+    setStudentDashboard(null);
+    setBugBank(null);
+    setTeacherDashboard(null);
+  }
+
+  async function resetDemo() {
+    await fetch("/api/v1/demo/reset", { method: "POST" });
+    setAssessmentResult(null);
+    setAssessmentFeedback("");
+    setAssessmentQuestion(null);
+    setSelectedAssessmentAnswer("");
+    setAssessmentConfidence(null);
+  }
+
+  async function startAssessment() {
+    setAssessmentLoading(true);
+    setAssessmentFeedback("");
+    setAssessmentResult(null);
+    setSelectedAssessmentAnswer("");
+    setAssessmentConfidence(null);
+    try {
+      const response = await fetch("/api/v1/assessments/start", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken
+            ? { Authorization: `Bearer ${authToken}` }
+            : {}),
+        },
+        body: JSON.stringify({ concept_id: selectedTopic }),
+      });
+      if (!response.ok) throw new Error("Unable to start the assessment.");
+      const data = (await response.json()) as {
+        assessment_id: string;
+        owner_token?: string | null;
+        question: AssessmentQuestion;
+      };
+      setAssessmentId(data.assessment_id);
+      setAssessmentOwnerToken(data.owner_token ?? "");
+      setAssessmentQuestion(data.question);
+    } catch {
+      setAssessmentFeedback("The demo assessment could not be started.");
+    } finally {
+      setAssessmentLoading(false);
+    }
+  }
+
+  async function submitAnswer(response: string, confidenceBefore: number) {
+    if (!assessmentQuestion) return;
+    setAssessmentLoading(true);
+    try {
+      const apiResponse = await fetch("/api/v1/assessments/answer", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken
+            ? { Authorization: `Bearer ${authToken}` }
+            : { "X-Assessment-Owner-Token": assessmentOwnerToken }),
+        },
+        body: JSON.stringify({
+          assessment_id: assessmentId,
+          question_id: assessmentQuestion.id,
+          response,
+          confidence_before: confidenceBefore,
+        }),
+      });
+      if (!apiResponse.ok) throw new Error("Unable to record the answer.");
+      const data = (await apiResponse.json()) as AssessmentAnswer;
+      setAssessmentFeedback(
+        `${data.confidence_pattern.replace(/_/g, " ")}. ${
+          data.correct ? "Correct." : "Not quite."
+        } ${data.explanation}`,
+      );
+      if (data.complete) {
+        const resultsResponse = await fetch(
+          `/api/v1/assessments/results/${assessmentId}`,
+          {
+            headers: authToken
+              ? { Authorization: `Bearer ${authToken}` }
+              : { "X-Assessment-Owner-Token": assessmentOwnerToken },
+          },
+        );
+        if (!resultsResponse.ok) throw new Error("Unable to load results.");
+        setAssessmentResult(
+          (await resultsResponse.json()) as AssessmentResult,
+        );
+        if (authToken) {
+          const dashboardResponse = await fetch(
+            "/api/v1/student/dashboard",
+            { headers: { Authorization: `Bearer ${authToken}` } },
+          );
+          if (dashboardResponse.ok) {
+            setStudentDashboard(
+              (await dashboardResponse.json()) as StudentDashboard,
+            );
+          }
+        }
+        setAssessmentQuestion(null);
+      } else {
+        setAssessmentQuestion(data.question);
+      }
+      setSelectedAssessmentAnswer("");
+      setAssessmentConfidence(null);
+    } catch {
+      setAssessmentFeedback("An answer could not be recorded. Please try again.");
+    } finally {
+      setAssessmentLoading(false);
+    }
+  }
+
+  async function askTutor(hintLevel: TutorResponse["hint_level"] = "nudge") {
+    setTutorLoading(true);
+    try {
+      const response = await fetch("/api/v1/tutor/explain", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken
+            ? { Authorization: `Bearer ${authToken}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          message: tutorQuestion,
+          educational_level: authUser?.educational_level ?? "middle",
+          curriculum_profile:
+            authUser?.curriculum_profile_id ?? "in-ncert-cbse",
+          topic: selectedTopic,
+          hint_level: hintLevel,
+        }),
+      });
+      if (!response.ok) throw new Error("Tutor response unavailable.");
+      setTutorResult((await response.json()) as TutorResponse);
+    } catch {
+      setTutorResult({
+        answer:
+          "To add unlike fractions, find a common denominator, rewrite both fractions, add the numerators, and simplify.",
+        source: "reviewed_fallback",
+        uncertainty_notice:
+          "The tutor service is unavailable. This is a reviewed fallback.",
+        suggested_practice: [
+          ...concepts
+            .filter((concept) => concept.id === selectedTopic)
+            .map((concept) => `Review: ${concept.name}`),
+        ],
+        hint_level: hintLevel,
+        solution_steps: [],
+        steps_verified: false,
+      });
+    } finally {
+      setTutorLoading(false);
+    }
+  }
+
+  async function findVideos() {
+    setVideoLoading(true);
+    try {
+      const params = new URLSearchParams({
+        topic: selectedTopic,
+        problem: tutorQuestion,
+        educational_level: authUser?.educational_level ?? "middle",
+      });
+      const response = await fetch(`/api/v1/videos/recommend?${params}`);
+      if (!response.ok) throw new Error("Video search unavailable.");
+      const data =
+        (await response.json()) as VideoRecommendationsResponse;
+      setVideoRecommendations(data.recommendations);
+      setVideoNotice(data.notice);
+    } catch {
+      setVideoRecommendations([]);
+      setVideoNotice(
+        "Video search is unavailable. No invented link is shown.",
+      );
+    } finally {
+      setVideoLoading(false);
+    }
+  }
+
+  async function checkSolutionImage() {
+    if (!authToken) {
+      setOcrNotice("Sign in before uploading a solution image.");
+      return;
+    }
+    if (!ocrFile) {
+      setOcrNotice("Choose a clear photo or screenshot before scanning.");
+      return;
+    }
+    setOcrLoading(true);
+    setVerifiedLines([]);
+    try {
+      const formData = new FormData();
+      formData.append("file", ocrFile);
+      const response = await fetch("/api/v1/ocr/scan", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${authToken}` },
+        body: formData,
+      });
+      if (!response.ok) {
+        const error = (await response.json()) as { detail?: string };
+        throw new Error(error.detail ?? "OCR scan failed.");
+      }
+      const data = (await response.json()) as {
+        lines: OCRLine[];
+        notice: string;
+      };
+      setOcrLines(data.lines);
+      setOcrNotice(data.notice);
+    } catch (error) {
+      setOcrLines([]);
+      setOcrNotice(
+        error instanceof Error
+          ? error.message
+          : "The solution image could not be scanned.",
+      );
+    } finally {
+      setOcrLoading(false);
+    }
+  }
+
+  async function verifySolutionSteps() {
+    if (!authToken) {
+      setOcrNotice("Sign in before verifying solution steps.");
+      return;
+    }
+    setOcrLoading(true);
+    try {
+      const response = await fetch("/api/v1/steps/verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ lines: ocrLines }),
+      });
+      if (!response.ok) {
+        const error = (await response.json()) as { detail?: string };
+        throw new Error(error.detail ?? "Step verification failed.");
+      }
+      const data = (await response.json()) as {
+        lines: VerifiedLine[];
+        notice: string;
+      };
+      setVerifiedLines(data.lines);
+      setOcrNotice(data.notice);
+    } catch (error) {
+      setOcrNotice(
+        error instanceof Error
+          ? error.message
+          : "The steps could not be verified.",
+      );
+    } finally {
+      setOcrLoading(false);
+    }
+  }
+
+  return (
+    <main className="page-shell">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="MathMitra home">
+          <span className="brand-mark" aria-hidden="true">M</span>
+          <span>MathMitra</span>
+        </a>
+        <nav className="app-nav" aria-label="Main navigation">
+          <Link to="/learn">Learning paths</Link>
+          <Link to="/teacher">Teacher workspace</Link>
+        </nav>
+        <div className="topbar-actions">
+          <span className={`api-badge api-${apiStatus}`} role="status">
+            <span className="status-dot" />
+            {apiStatus === "loading"
+              ? "Connecting"
+              : apiStatus === "connected"
+                ? "API connected"
+                : "API offline"}
+          </span>
+          {authUser ? (
+            <button className="account-button" type="button" onClick={logout}>
+              {authUser.name} · Logout
+            </button>
+          ) : (
+            <button
+              className="account-button"
+              type="button"
+              onClick={() => setAuthOpen((open) => !open)}
+            >
+              Sign in
+            </button>
+          )}
+        </div>
+      </header>
+
+      <section className="hero">
+        <p className="eyebrow">A mathematics mentor for every learner</p>
+        <h1>Understand the why.<br /><span>Grow with every step.</span></h1>
+        <p className="hero-copy">
+          MathMitra is being built to help learners find the concepts behind
+          their answers and practise what they need next.
+        </p>
+        <a className="primary-link" href="#curricula">
+          Explore curriculum profiles <span aria-hidden="true">↓</span>
+        </a>
+        <div className="hero-art" aria-hidden="true">
+          <div className="orbit orbit-one" />
+          <div className="orbit orbit-two" />
+          <span className="math-symbol symbol-plus">+</span>
+          <span className="math-symbol symbol-equals">=</span>
+          <span className="math-symbol symbol-pi">π</span>
+          <span className="math-symbol symbol-root">√</span>
+          <div className="concept-card">
+            <span className="concept-label">LEARNING STARTS WITH</span>
+            <strong>Curiosity</strong>
+            <span className="concept-equation">2x + 4 = 10</span>
+            <span className="concept-caption">One idea at a time</span>
+          </div>
+        </div>
+      </section>
+
+      {authOpen && !authUser && (
+        <section className="account-panel" aria-label="Account access">
+          <div className="account-tabs">
+            <button
+              type="button"
+              className={authMode === "login" ? "active" : ""}
+              onClick={() => {
+                setAuthMode("login");
+                setAuthMessage("");
+              }}
+            >
+              Login
+            </button>
+            <button
+              type="button"
+              className={authMode === "register" ? "active" : ""}
+              onClick={() => {
+                setAuthMode("register");
+                setAuthMessage("");
+              }}
+            >
+              Register
+            </button>
+          </div>
+          <form className="auth-form" onSubmit={(event) => void submitAuth(event)}>
+            {authMode === "register" && (
+              <label>
+                Name
+                <input
+                  value={authName}
+                  onChange={(event) => setAuthName(event.target.value)}
+                  required
+                  autoComplete="name"
+                />
+              </label>
+            )}
+            <label>
+              Email
+              <input
+                type="email"
+                value={authEmail}
+                onChange={(event) => setAuthEmail(event.target.value)}
+                required
+                autoComplete="email"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                value={authPassword}
+                onChange={(event) => setAuthPassword(event.target.value)}
+                required
+                minLength={8}
+                autoComplete={authMode === "login" ? "current-password" : "new-password"}
+              />
+            </label>
+            {authMessage && <p className="auth-message">{authMessage}</p>}
+            <button className="primary-link auth-submit" type="submit">
+              {authMode === "login" ? "Sign in" : "Create account"}
+            </button>
+          </form>
+        </section>
+      )}
+
+      {authUser && studentDashboard && (
+        <section className="account-panel dashboard-summary">
+          <div>
+            <p className="eyebrow">Your learning summary</p>
+            <h3>Welcome back, {authUser.name}</h3>
+          </div>
+          <div className="dashboard-metrics">
+            <div>
+              <strong>{studentDashboard.assessments_completed}</strong>
+              <span>Assessments</span>
+            </div>
+            <div>
+              <strong>{studentDashboard.average_score}%</strong>
+              <span>Average score</span>
+            </div>
+            <div>
+              <strong>{studentDashboard.weak_concepts.length}</strong>
+              <span>Weak concepts</span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {authUser?.role === "student" && bugBank && (
+        <section className="account-panel bug-bank-panel">
+          <div>
+            <p className="eyebrow">Private learning reflection</p>
+            <h3>Your Bug Bank</h3>
+            <p>
+              Mistakes are learning signals, not labels. Repeated correct work
+              can move an item from improving to resolved.
+            </p>
+          </div>
+          <div className="confidence-summary">
+            {Object.entries(bugBank.confidence_patterns).map(([pattern, count]) => (
+              <span key={pattern}>{pattern.replace(/_/g, " ")} · {count}</span>
+            ))}
+          </div>
+          {bugBank.entries.length > 0 ? (
+            <ul className="bug-bank-list">
+              {bugBank.entries.map((entry) => (
+                <li key={`${entry.concept_id}-${entry.error_tag}`}>
+                  <strong>{entry.concept_name}</strong> · {entry.error_tag.replace(/_/g, " ")}
+                  <span>{entry.status} · observed {entry.count} time{entry.count === 1 ? "" : "s"}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No recurring error patterns recorded yet. Keep practicing.</p>
+          )}
+        </section>
+      )}
+
+      {authUser && teacherDashboard && (
+        <section className="account-panel teacher-summary">
+          <div>
+            <p className="eyebrow">Teacher intelligence</p>
+            <h3>Welcome back, {authUser.name}</h3>
+            <p className="teacher-demo-label">
+              {teacherDashboard.demonstration
+                ? "Demonstration data"
+                : "Registered account summary"}
+            </p>
+          </div>
+          <div className="dashboard-metrics">
+            <div>
+              <strong>{teacherDashboard.student_count}</strong>
+              <span>Students</span>
+            </div>
+            <div>
+              <strong>{teacherDashboard.assessments_completed}</strong>
+              <span>Assessments</span>
+            </div>
+            <div>
+              <strong>{teacherDashboard.average_score}%</strong>
+              <span>Average score</span>
+            </div>
+          </div>
+          {teacherDashboard.common_weak_concepts.length > 0 && (
+            <p className="teacher-weak-concepts">
+              Common weak concepts:{" "}
+              {teacherDashboard.common_weak_concepts.join(", ")}
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="assessment-section" id="assessment">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Adaptive diagnostic</p>
+            <h2>Try an adaptive question</h2>
+          </div>
+          <p>
+            Choose a topic and rate your confidence before correctness is shown.
+            Incorrect responses can lead to prerequisite questions.
+          </p>
+        </div>
+
+        <div className="assessment-card">
+          {!assessmentQuestion && !assessmentResult ? (
+            <div className="assessment-start">
+              <div>
+                <span className="assessment-kicker">Concept check</span>
+                <h3>{concepts.find((item) => item.id === selectedTopic)?.name ?? "Select a topic"}</h3>
+                <label className="topic-select-label" htmlFor="diagnostic-topic">
+                  Topic
+                </label>
+                <select
+                  id="diagnostic-topic"
+                  value={selectedTopic}
+                  onChange={(event) => setSelectedTopic(event.target.value)}
+                >
+                  {concepts.map((concept) => (
+                    <option key={concept.id} value={concept.id}>
+                      {concept.name}
+                    </option>
+                  ))}
+                </select>
+                <p>Question explanations and prerequisite review are included.</p>
+              </div>
+              <button
+                className="primary-link assessment-button"
+                type="button"
+                onClick={() => void startAssessment()}
+                disabled={assessmentLoading}
+              >
+                {assessmentLoading ? "Starting..." : "Start diagnostic"}
+              </button>
+            </div>
+          ) : assessmentQuestion ? (
+            <div className="assessment-question">
+              <span className="assessment-kicker">
+                {assessmentQuestion.difficulty} question
+              </span>
+              {assessmentQuestion.visual && (
+                <div className="fraction-visual">
+                  {assessmentQuestion.visual}
+                </div>
+              )}
+              <h3>{assessmentQuestion.prompt}</h3>
+              <div className="answer-grid">
+                {assessmentQuestion.options.map((option) => (
+                  <button
+                    type="button"
+                    key={option}
+                    disabled={assessmentLoading}
+                    className={
+                      selectedAssessmentAnswer === option
+                        ? "answer-selected"
+                        : ""
+                    }
+                    onClick={() => setSelectedAssessmentAnswer(option)}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+              {selectedAssessmentAnswer && (
+                <div className="confidence-check">
+                  <p>How sure were you before seeing the result?</p>
+                  <div className="confidence-options" role="group" aria-label="Confidence before answer">
+                    {[1, 2, 3, 4, 5].map((confidence) => (
+                      <button
+                        className={
+                          assessmentConfidence === confidence
+                            ? "confidence-selected"
+                            : ""
+                        }
+                        type="button"
+                        key={confidence}
+                        aria-pressed={assessmentConfidence === confidence}
+                        onClick={() => setAssessmentConfidence(confidence)}
+                      >
+                        {confidence}
+                      </button>
+                    ))}
+                  </div>
+                  <small>1 = guessing · 5 = very sure</small>
+                  <button
+                    className="primary-link assessment-button"
+                    type="button"
+                    disabled={assessmentLoading || assessmentConfidence === null}
+                    onClick={() => {
+                      if (assessmentConfidence !== null) {
+                        void submitAnswer(
+                          selectedAssessmentAnswer,
+                          assessmentConfidence,
+                        );
+                      }
+
+                    }}
+                  >
+                    Submit answer
+                  </button>
+                </div>
+              )}
+              {assessmentFeedback && (
+                <p className="assessment-feedback">{assessmentFeedback}</p>
+              )}
+            </div>
+          ) : assessmentResult ? (
+            <div className="assessment-result">
+              <span className="assessment-kicker">Concept result</span>
+              <div className="score-ring">
+                <strong>{assessmentResult.score_percent}%</strong>
+              </div>
+              <h3>
+                {assessmentResult.mastery_band === "secure"
+                  ? "You show secure understanding"
+                  : assessmentResult.mastery_band === "developing"
+                    ? "Your understanding is developing"
+                    : "A foundation check would help"}
+              </h3>
+              {assessmentResult.prerequisites_to_review.length > 0 && (
+                <p>
+                  Recommended prerequisite review:{" "}
+                  {assessmentResult.prerequisites_to_review
+                    .map((concept) => concept.name)
+                    .join(", ")}
+                </p>
+              )}
+              <button
+                className="reset-button"
+                type="button"
+                onClick={() => {
+                  setAssessmentResult(null);
+                  setAssessmentFeedback("");
+                }}
+              >
+                Reset demo
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="ocr-section" id="solution-check">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Recognize and verify</p>
+            <h2>Upload your working</h2>
+          </div>
+          <p>
+            Each detected line is editable and previewed as math. Confirm the
+            transcription before symbolic step checking.
+          </p>
+        </div>
+        <div className="ocr-grid">
+          <div className="ocr-upload">
+            <label htmlFor="solution-image">Solution photo or screenshot</label>
+            <input
+              id="solution-image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) =>
+                setOcrFile(event.target.files?.[0] ?? null)
+              }
+            />
+            <p>JPEG, PNG or WebP · maximum 10 MB</p>
+            <button
+              className="primary-link tutor-button"
+              type="button"
+              onClick={() => void checkSolutionImage()}
+              disabled={ocrLoading}
+            >
+              {ocrLoading ? "Scanning..." : "Scan solution"}
+            </button>
+            {ocrLines.length > 0 && (
+              <button
+                className="reset-button"
+                type="button"
+                onClick={() => void verifySolutionSteps()}
+                disabled={ocrLoading}
+              >
+                Verify confirmed steps
+              </button>
+            )}
+          </div>
+          <div className="ocr-result">
+            {ocrLines.length === 0 ? (
+              <div className="tutor-empty">
+                <span aria-hidden="true">Aa</span>
+                <p>{ocrNotice || "Upload a solution image to begin."}</p>
+              </div>
+            ) : (
+              <div className="ocr-lines">
+                {ocrLines.map((line) => {
+                  const verification = verifiedLines.find(
+                    (item) => item.line_id === line.line_id,
+                  );
+                  return (
+                    <article
+                      className={`ocr-line ${
+                        verification ? `verify-${verification.status}` : ""
+                      }`}
+                      key={line.line_id}
+                    >
+                      <div className="ocr-line-header">
+                        <strong>{line.line_id}</strong>
+                        <span>
+                          {line.confidence === null
+                            ? "Confidence not provided by OCR provider"
+                            : `OCR confidence ${Math.round(line.confidence * 100)}%`}
+                        </span>
+                      </div>
+                      <label htmlFor={`latex-${line.line_id}`}>
+                        Edit LaTeX transcription
+                      </label>
+                      <input
+                        id={`latex-${line.line_id}`}
+                        value={line.latex}
+                        onChange={(event) => {
+                          setOcrLines((current) =>
+                            current.map((item) =>
+                              item.line_id === line.line_id
+                                ? {
+                                    ...item,
+                                    latex: event.target.value,
+                                    confirmed: false,
+                                  }
+                                : item,
+                            ),
+                          );
+                          setVerifiedLines([]);
+                        }}
+                      />
+                      <div
+                        className="latex-preview"
+                        aria-label="Mathematical preview"
+                        dangerouslySetInnerHTML={{
+                          __html: katex.renderToString(line.latex || "\\text{empty}", {
+                            displayMode: true,
+                            throwOnError: false,
+                            trust: false,
+                          }),
+                        }}
+                      />
+                      <small className="ocr-bbox">
+                        Image area: x {line.bbox.x}, y {line.bbox.y}, w{" "}
+                        {line.bbox.width}, h {line.bbox.height}
+                      </small>
+                      <label className="confirm-transcription">
+                        <input
+                          type="checkbox"
+                          checked={line.confirmed}
+                          onChange={(event) =>
+                            setOcrLines((current) =>
+                              current.map((item) =>
+                                item.line_id === line.line_id
+                                  ? { ...item, confirmed: event.target.checked }
+                                  : item,
+                              ),
+                            )
+                          }
+                        />
+                        I confirm this line is transcribed correctly
+                      </label>
+                      {verification && (
+                        <p className={`step-feedback step-${verification.status}`}>
+                          <strong>{verification.status}</strong>: {verification.message}
+                          {verification.error_hypotheses.length > 0 &&
+                            ` Possible patterns: ${verification.error_hypotheses.join(", ")}.`}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+            {ocrNotice && ocrLines.length > 0 && (
+              <p className="ocr-notice">{ocrNotice}</p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="tutor-section" id="tutor">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">MathMitra tutor</p>
+            <h2>Ask for an explanation</h2>
+          </div>
+          <p>
+            The tutor explains steps and does not expose account details to the
+            external provider.
+          </p>
+        </div>
+        <div className="tutor-grid">
+          <div className="tutor-input-card">
+            <label htmlFor="tutor-topic">Current topic</label>
+            <select
+              id="tutor-topic"
+              value={selectedTopic}
+              onChange={(event) => setSelectedTopic(event.target.value)}
+            >
+              {concepts.map((concept) => (
+                <option key={concept.id} value={concept.id}>
+                  {concept.name}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="tutor-question">Your question</label>
+            <textarea
+              id="tutor-question"
+              value={tutorQuestion}
+              onChange={(event) => setTutorQuestion(event.target.value)}
+              rows={4}
+            />
+            <div className="hint-ladder">
+              <button type="button" onClick={() => void askTutor("nudge")} disabled={tutorLoading}>
+                Nudge
+              </button>
+              <button type="button" onClick={() => void askTutor("concept_hint")} disabled={tutorLoading}>
+                Concept hint
+              </button>
+              <button type="button" onClick={() => void askTutor("worked_step")} disabled={tutorLoading}>
+                Worked step
+              </button>
+              <button
+                className="primary-link tutor-button"
+                type="button"
+                onClick={() => void askTutor("full_solution")}
+                disabled={tutorLoading}
+              >
+                Show full solution
+              </button>
+            </div>
+          </div>
+          <div className="tutor-answer-card">
+            {tutorResult ? (
+              <>
+                <span className={`source-label source-${tutorResult.source}`}>
+                  {tutorResult.source === "groq"
+                    ? "Groq response"
+                    : "Reviewed fallback"}
+                </span>
+                <p>{tutorResult.answer}</p>
+                {tutorResult.solution_steps.length > 0 && (
+                  <ol className="verified-solution-steps">
+                    {tutorResult.solution_steps.map((step) => (
+                      <li key={step}>
+                        <code>{step}</code>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {tutorResult.hint_level === "full_solution" && (
+                  <strong className={tutorResult.steps_verified ? "verified-label" : "unverified-label"}>
+                    {tutorResult.steps_verified
+                      ? "Symbolic steps verified"
+                      : "No verified solution available for this topic"}
+                  </strong>
+                )}
+                <small>{tutorResult.uncertainty_notice}</small>
+                {tutorResult.suggested_practice.length > 0 && (
+                  <ul>
+                    {tutorResult.suggested_practice.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <div className="tutor-empty">
+                <span aria-hidden="true">½</span>
+                <p>Ask a question to begin a step-by-step explanation.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="video-section" id="videos">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Video companion</p>
+            <h2>Find a compatible explanation</h2>
+          </div>
+          <p>
+            Search ranking is based on the student problem and grade context.
+            Results remain unverified until reviewed.
+          </p>
+        </div>
+        <button
+          className="primary-link tutor-button"
+          type="button"
+          onClick={() => void findVideos()}
+          disabled={videoLoading}
+        >
+          {videoLoading ? "Searching..." : "Search compatible videos"}
+        </button>
+        <p className="video-notice">{videoNotice}</p>
+        {videoRecommendations.length > 0 && (
+          <div className="video-grid">
+            {videoRecommendations.map((video) => (
+              <article className="video-card" key={video.embed_url}>
+                {video.embed_url && (
+                  <iframe
+                    src={video.embed_url}
+                    title={video.title ?? "YouTube learning video"}
+                    loading="lazy"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                )}
+                <div>
+                  <span className="video-review">
+                    {video.review_status}
+                  </span>
+                  <h3>{video.title}</h3>
+                  <p>{video.source}</p>
+                  <span className="compatibility">
+                    Compatibility score: {video.compatibility_score}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="visual-section" id="visual">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Visual explanation</p>
+            <h2>Why denominators must match</h2>
+          </div>
+          <p>
+            Interactive-ready diagrams should show quantity, not merely replace
+            exact mathematical notation.
+          </p>
+        </div>
+        <div className="fraction-visual-card">
+          <div>
+            <strong>1/4</strong>
+            <div className="fraction-bar" aria-label="One quarter">
+              <span className="filled quarter" />
+            </div>
+          </div>
+          <span className="visual-plus">+</span>
+          <div>
+            <strong>1/2 = 2/4</strong>
+            <div className="fraction-bar" aria-label="Two quarters">
+              <span className="filled half" />
+            </div>
+          </div>
+          <span className="visual-plus">=</span>
+          <div>
+            <strong>3/4</strong>
+            <div className="fraction-bar" aria-label="Three quarters">
+              <span className="filled three-quarter" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {demoStudent && demoTeacher && (
+        <section className="demo-section" id="demo">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">No-login demonstration</p>
+              <h2>Student and teacher views</h2>
+            </div>
+            <p>All figures below are isolated demonstration data.</p>
+          </div>
+          <div className="demo-grid">
+            <article>
+              <span className="demo-label">Student demo</span>
+              <h3>{demoStudent.name}</h3>
+              <p>
+                {demoStudent.educational_level} · {demoStudent.curriculum_profile_id}
+              </p>
+              <strong>{demoStudent.weak_concepts.join(" · ")}</strong>
+            </article>
+            <article>
+              <span className="demo-label">Teacher demo</span>
+              <h3>{demoTeacher.student_count} sample students</h3>
+              <p>
+                {demoTeacher.assessments_completed} assessments ·{" "}
+                {demoTeacher.average_score}% average
+              </p>
+              <strong>
+                {demoTeacher.common_weak_concepts.join(" · ")}
+              </strong>
+            </article>
+          </div>
+          <button className="reset-button demo-reset" type="button" onClick={() => void resetDemo()}>
+            Reset demo progress
+          </button>
+        </section>
+      )}
+
+      <section className="curriculum-section" id="curricula">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Built to grow with learners</p>
+            <h2>Curriculum profiles</h2>
+          </div>
+          <p>Shared mathematical ideas, organised for different learning pathways.</p>
+        </div>
+
+        {apiStatus === "offline" ? (
+          <p className="notice" role="alert">
+            Curriculum profiles are unavailable. Start the FastAPI backend to
+            connect this prototype.
+          </p>
+        ) : (
+          <div className="profile-grid">
+            {profiles.map((profile) => (
+              <article className="profile-card" key={profile.id}>
+                <span className={`profile-status status-${profile.status}`}>
+                  {profile.status === "prototype" ? "Initial profile" : "Planned"}
+                </span>
+                <h3>{profile.name}</h3>
+                <p>{profile.region}</p>
+                <span className="profile-arrow" aria-hidden="true">↗</span>
+              </article>
+            ))}
+          </div>
+        )}
+        {concepts.length > 0 && (
+          <div className="concept-preview" aria-label="Available mathematical concepts">
+            <span>Available concept examples</span>
+            {concepts.map((concept) => (
+              <strong key={concept.id}>{concept.name}</strong>
+            ))}
+          </div>
+        )}
+        <p className="disclaimer">
+          Profile availability does not imply validated syllabus coverage.
+          Curriculum mappings require review before educational use.
+        </p>
+      </section>
+
+      <footer>
+        <span>MathMitra <span aria-hidden="true">·</span> Prototype foundation</span>
+        <span>Learn with understanding</span>
+      </footer>
+    </main>
+  );
+}

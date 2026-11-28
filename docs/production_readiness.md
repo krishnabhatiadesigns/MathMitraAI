@@ -19,8 +19,10 @@ Alembic migrations instead of direct table creation before the first release.
 - `GROQ_MODEL`: optional Groq model ID.
 - `APIFY_API_TOKEN`: backend-only Apify token used for YouTube searches.
 - `APIFY_YOUTUBE_ACTOR_ID`: Apify actor ID, default `streamers/youtube-scraper`.
-- Tesseract OCR must be installed on the backend host. On Windows, set
-  `TESSERACT_CMD` to the executable path if it is not discoverable automatically.
+- OCR requires one backend-only provider configuration: `MATHPIX_APP_ID` and
+  `MATHPIX_APP_KEY`, `OPENAI_API_KEY` (optionally `OPENAI_VISION_MODEL`), or
+  installed Pix2Text with `OCR_PROVIDER=pix2text`.
+- OCR images are processed in memory; no image files are retained.
 
 ## Deployment checklist
 

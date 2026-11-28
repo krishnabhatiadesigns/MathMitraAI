@@ -1,45 +1,56 @@
 {
-  "data_source": "synthetic",
-  "data_limitations": "Small synthetic dataset for prototype demonstration; no real student behaviour, generalisation claim, or educational validity claim.",
-  "split": "25 percent held-out random stratified split",
+  "data_source": "synthetic only",
+  "data_qa": {
+    "raw_rows": 23,
+    "conflicting_question_response_groups_dropped": 0,
+    "duplicate_rows_dropped": 0,
+    "cleaned_rows": 23,
+    "synthetic_rows": 23,
+    "source_values": [
+      "synthetic-rule-generated"
+    ]
+  },
+  "data_limitations": "Small synthetic-rule-generated dataset for prototype demonstration; no real student behavior, generalisation claim, educational validity claim, or fabricated teacher-label claim.",
+  "split": {
+    "method": "25 percent grouped holdout",
+    "group_column": "question_id",
+    "random_seed": 0,
+    "train_rows": 17,
+    "test_rows": 6,
+    "train_groups": [
+      "alg-001",
+      "alg-002",
+      "frac-002",
+      "frac-003",
+      "frac-004",
+      "frac-006"
+    ],
+    "test_groups": [
+      "alg-003",
+      "frac-005"
+    ]
+  },
+  "synthetic_metrics": "Measured on the held-out synthetic rows only",
   "evaluations": {
     "decision_tree": {
-      "accuracy": 0.5714285714285714,
-      "macro_precision": 0.48,
-      "macro_recall": 0.5,
-      "macro_f1": 0.44761904761904764,
+      "accuracy": 0.3333333333333333,
+      "macro_precision": 0.25,
+      "macro_recall": 0.3333333333333333,
+      "macro_f1": 0.27777777777777773,
       "confusion_matrix": [
         [
-          2,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
-        ],
-        [
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
-        ],
-        [
-          1,
-          0,
           1,
           0,
           0,
           0,
+          0,
+          0,
           0
         ],
         [
           0,
           0,
-          0,
+          1,
           0,
           0,
           0,
@@ -57,14 +68,32 @@
         [
           0,
           0,
-          0,
-          0,
-          0,
           1,
+          0,
+          0,
+          0,
           0
         ],
         [
+          0,
+          0,
+          0,
+          0,
           1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
           0,
           0,
           0,
@@ -84,40 +113,13 @@
       ]
     },
     "random_forest": {
-      "accuracy": 0.7142857142857143,
-      "macro_precision": 0.7,
-      "macro_recall": 0.7,
-      "macro_f1": 0.6666666666666666,
+      "accuracy": 0.3333333333333333,
+      "macro_precision": 0.17857142857142858,
+      "macro_recall": 0.2857142857142857,
+      "macro_f1": 0.19999999999999998,
       "confusion_matrix": [
         [
-          2,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
-        ],
-        [
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0
-        ],
-        [
           1,
-          0,
-          1,
-          0,
-          0,
-          0,
-          0
-        ],
-        [
-          0,
           0,
           0,
           0,
@@ -135,12 +137,12 @@
           0
         ],
         [
-          0,
-          0,
-          0,
-          0,
-          0,
           1,
+          0,
+          0,
+          0,
+          0,
+          0,
           0
         ],
         [
@@ -151,6 +153,33 @@
           0,
           0,
           1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
         ]
       ],
       "labels": [
@@ -164,5 +193,101 @@
       ]
     }
   },
-  "selected_model": "random_forest"
+  "per_class_metrics": {
+    "decision_tree": {
+      "calculation error": {
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1-score": 0.6666666666666666,
+        "support": 1.0
+      },
+      "conceptual misunderstanding": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "incorrect formula application": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "incorrect mathematical operation": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "misreading the question": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 1.0
+      },
+      "prerequisite knowledge gap": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "procedural misunderstanding": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 0.0
+      }
+    },
+    "random_forest": {
+      "calculation error": {
+        "precision": 0.25,
+        "recall": 1.0,
+        "f1-score": 0.4,
+        "support": 1.0
+      },
+      "conceptual misunderstanding": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "incorrect formula application": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "incorrect mathematical operation": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "misreading the question": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 1.0
+      },
+      "prerequisite knowledge gap": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "procedural misunderstanding": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 0.0
+      }
+    }
+  },
+  "real_teacher_metrics": {
+    "status": "not_available",
+    "genuine_reviewed_teacher_labeled_rows": 0,
+    "metrics": null,
+    "reason": "No genuine teacher-labeled, reviewed rows exist in the separate evaluation file."
+  },
+  "selected_model": "decision_tree"
 }

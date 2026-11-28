@@ -1,0 +1,342 @@
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+type Classroom = { id: string; name: string; grade_or_level: string };
+type TopicMastery = {
+  concept_id: string;
+  topic_name: string;
+  average_score: number;
+  student_count: number;
+};
+type MisconceptionCell = {
+  concept_id: string;
+  topic_name: string;
+  error_tag: string;
+  count: number;
+};
+type ClassProgress = {
+  class_name: string;
+  average_score: number;
+  assessment_count: number;
+  topic_mastery: TopicMastery[];
+  students: { id: string; name: string; email: string }[];
+  misconception_heatmap: MisconceptionCell[];
+};
+type Worksheet = {
+  concept_id: string | null;
+  questions: {
+    id: string;
+    prompt: string;
+    answer: string;
+    explanation: string;
+  }[];
+  answers_verified: boolean;
+  notice: string;
+};
+
+const authHeaders = (): Record<string, string> => {
+  const token = localStorage.getItem("mathmitra_token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+export default function TeacherPage() {
+  const [isTeacher, setIsTeacher] = useState(false);
+  const [classes, setClasses] = useState<Classroom[]>([]);
+  const [classId, setClassId] = useState("");
+  const [progress, setProgress] = useState<ClassProgress | null>(null);
+  const [worksheet, setWorksheet] = useState<Worksheet | null>(null);
+  const [className, setClassName] = useState("");
+  const [grade, setGrade] = useState("middle");
+  const [studentEmail, setStudentEmail] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const loadProgress = useCallback(async (id: string) => {
+    if (!id) return;
+    const response = await fetch(`/api/v1/teacher/classes/${id}/progress`, {
+      headers: authHeaders(),
+    });
+    if (!response.ok) throw new Error("Unable to load class progress.");
+    setProgress((await response.json()) as ClassProgress);
+  }, []);
+
+  const loadClasses = useCallback(async () => {
+    const response = await fetch("/api/v1/teacher/classes", {
+      headers: authHeaders(),
+    });
+    if (!response.ok) throw new Error("Sign in with a teacher account to continue.");
+    const data = (await response.json()) as Classroom[];
+    setClasses(data);
+    setClassId((current) => current || data[0]?.id || "");
+    setIsTeacher(true);
+    if (data[0]?.id) await loadProgress(data[0].id);
+  }, [loadProgress]);
+
+  useEffect(() => {
+    let active = true;
+    loadClasses().catch((error: unknown) => {
+      if (active) {
+        setIsTeacher(false);
+        setNotice(error instanceof Error ? error.message : "Teacher data unavailable.");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadClasses]);
+
+  async function createClass(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const response = await fetch("/api/v1/teacher/classes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ name: className, grade_or_level: grade }),
+      });
+      if (!response.ok) throw new Error("Unable to create class.");
+      setClassName("");
+      setNotice("Class created.");
+      await loadClasses();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Class creation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enrollStudent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!classId) return;
+    setBusy(true);
+    try {
+      const response = await fetch(
+        `/api/v1/teacher/classes/${classId}/students`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify({ student_email: studentEmail }),
+        },
+      );
+      if (!response.ok) throw new Error("Unable to enroll this student.");
+      setStudentEmail("");
+      setNotice("Student enrolled.");
+      await loadProgress(classId);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Enrollment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createIntervention() {
+    const topic = progress?.topic_mastery[0];
+    if (!classId || !studentId || !topic) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/v1/teacher/interventions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          class_id: classId,
+          student_id: studentId,
+          concept_id: topic.concept_id,
+          recommendation: `Review the class's lowest-scoring topic: ${topic.topic_name}.`,
+        }),
+      });
+      if (!response.ok) throw new Error("Unable to create intervention.");
+      setNotice("Remedial intervention saved.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Intervention failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createWorksheet() {
+    if (!classId) return;
+    setBusy(true);
+    try {
+      const response = await fetch(
+        `/api/v1/teacher/classes/${classId}/remedial-worksheet`,
+        { headers: authHeaders() },
+      );
+      if (!response.ok) {
+        const error = (await response.json()) as { detail?: string };
+        throw new Error(error.detail ?? "Unable to generate worksheet.");
+      }
+      setWorksheet((await response.json()) as Worksheet);
+      setNotice("Worksheet generated from the class's lowest-scoring topic.");
+    } catch (error) {
+      setWorksheet(null);
+      setNotice(error instanceof Error ? error.message : "Worksheet unavailable.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="workspace-page">
+      <header className="workspace-header">
+        <Link to="/" className="brand">MathMitra</Link>
+        <nav>
+          <Link to="/learn">Learning</Link>
+          <Link to="/teacher">Teacher workspace</Link>
+        </nav>
+      </header>
+      <section className="workspace-card">
+        <p className="eyebrow">Teacher workspace</p>
+        <h1>Classes, topic mastery, and interventions</h1>
+        {!isTeacher ? (
+          <p className="workspace-feedback" role="status">{notice || "Sign in with a teacher account."}</p>
+        ) : (
+          <>
+            <form className="workspace-form" onSubmit={(event) => void createClass(event)}>
+              <label>
+                Create a class
+                <input value={className} onChange={(event) => setClassName(event.target.value)} required />
+              </label>
+              <label>
+                Grade or level
+                <select value={grade} onChange={(event) => setGrade(event.target.value)}>
+                  <option value="primary">Primary</option>
+                  <option value="middle">Middle school</option>
+                  <option value="secondary">Secondary</option>
+                  <option value="senior-secondary">Senior secondary</option>
+                  <option value="undergraduate">Undergraduate</option>
+                </select>
+              </label>
+              <button type="submit" disabled={busy}>Create class</button>
+            </form>
+            {classes.length > 0 && (
+              <>
+                <label htmlFor="teacher-class-select">Class</label>
+                <select
+                  id="teacher-class-select"
+                  value={classId}
+                  onChange={(event) => {
+                    setClassId(event.target.value);
+                    setWorksheet(null);
+                    void loadProgress(event.target.value).catch((error: unknown) =>
+                      setNotice(error instanceof Error ? error.message : "Class data unavailable."),
+                    );
+                  }}
+                >
+                  {classes.map((classroom) => (
+                    <option key={classroom.id} value={classroom.id}>
+                      {classroom.name} · {classroom.grade_or_level}
+                    </option>
+                  ))}
+                </select>
+                <form className="workspace-form" onSubmit={(event) => void enrollStudent(event)}>
+                  <label>
+                    Enroll existing student by email
+                    <input
+                      type="email"
+                      value={studentEmail}
+                      onChange={(event) => setStudentEmail(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <button type="submit" disabled={busy}>Enroll student</button>
+                </form>
+                {progress && (
+                  <>
+                    <div className="teacher-metrics">
+                      <span>{progress.students.length} enrolled students</span>
+                      <span>{progress.assessment_count} assessment records</span>
+                      <span>{progress.average_score}% class average</span>
+                    </div>
+                    {progress.topic_mastery.length > 0 ? (
+                      <div className="teacher-chart" aria-label="Topic-level mastery heatmap">
+                        <h2>Topic mastery (class average)</h2>
+                        <ResponsiveContainer width="100%" height={280}>
+                          <BarChart data={progress.topic_mastery}>
+                            <CartesianGrid strokeDasharray="3 3" />
+                            <XAxis dataKey="topic_name" tick={{ fontSize: 10 }} />
+                            <YAxis domain={[0, 100]} />
+                            <Tooltip />
+                            <Bar dataKey="average_score" fill="#28785f" name="Mastery %" />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <p>No topic-level assessment evidence is recorded for this class yet.</p>
+                    )}
+                    <section className="misconception-heatmap" aria-label="Misconception heatmap">
+                      <h2>Misconception patterns in this class</h2>
+                      {progress.misconception_heatmap.length > 0 ? (
+                        <div className="heatmap-grid">
+                          {progress.misconception_heatmap.map((cell) => (
+                            <article
+                              key={`${cell.concept_id}-${cell.error_tag}`}
+                              style={{
+                                backgroundColor:
+                                  cell.count >= 3
+                                    ? "#f5d9d4"
+                                    : cell.count === 2
+                                      ? "#f7eddc"
+                                      : "#e6f2e9",
+                              }}
+                            >
+                              <strong>{cell.topic_name}</strong>
+                              <span>{cell.error_tag.replace(/_/g, " ")}</span>
+                              <b>{cell.count}</b>
+                            </article>
+                          ))}
+                        </div>
+                      ) : (
+                        <p>No misconception-tagged wrong attempts are available for this class yet.</p>
+                      )}
+                    </section>
+                    <div className="workspace-actions">
+                      <label>
+                        Student for intervention
+                        <select value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+                          <option value="">Select enrolled student</option>
+                          {progress.students.map((student) => (
+                            <option key={student.id} value={student.id}>{student.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button type="button" onClick={() => void createIntervention()} disabled={busy || !studentId || !progress.topic_mastery.length}>
+                        Save remedial intervention
+                      </button>
+                      <button type="button" onClick={() => void createWorksheet()} disabled={busy || !progress.assessment_count}>
+                        Generate verified remedial worksheet
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {notice && isTeacher && <p className="workspace-feedback" role="status">{notice}</p>}
+        {worksheet && (
+          <section className="worksheet-panel">
+            <h2>Remedial worksheet · {worksheet.concept_id}</h2>
+            <p>{worksheet.notice} Answer keys: {worksheet.answers_verified ? "verified" : "not verified"}.</p>
+            {worksheet.questions.map((question) => (
+              <article key={question.id}>
+                <strong>{question.prompt}</strong>
+                <p>Answer: {question.answer} · {question.explanation}</p>
+              </article>
+            ))}
+          </section>
+        )}
+      </section>
+    </main>
+  );
+}

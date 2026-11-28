@@ -2,11 +2,15 @@
 
 ## Actual automated results
 
-The current suite contains 19 passing tests for health, assessment, authentication,
+The current suite contains 31 passing tests for health, assessment, authentication,
 persistence, role authorization, misconception diagnostics, tutor fallback,
 practice, learning paths, demo data, video honesty, algebra content, class
-management, international mappings and teacher intervention protection.
-It also includes mocked Apify YouTube-search handling and valid-ID embed checks.
+management, international mappings, teacher intervention protection,
+assessment ownership, secret configuration and diagnostic/OCR authorization.
+It also includes mocked Apify YouTube-search handling and valid-ID embed checks,
+per-line OCR response shape, conservative symbolic step verification,
+confidence/Bug Bank updates, persisted model predictions, question-bank answer
+checks, and teacher-scoped worksheet and intervention workflows.
 
 Run:
 
@@ -26,6 +30,10 @@ The current suite validates:
 - Practice and prerequisite learning-path endpoints.
 - The no-link video behavior.
 - Demo isolation/reset and teacher-role authorization.
+- OCR authentication, line bounding boxes, and valid/invalid/unverifiable steps.
+- Confidence capture before correctness feedback and supportive Bug Bank status.
+- Teacher class progress and independently checked worksheet answer keys.
+- Question count, unique IDs, answer choices, and misconception tags.
 
 The frontend is validated with:
 
@@ -40,11 +48,22 @@ Actual held-out evaluation stored in `ml/artifacts/misconception_evaluation.json
 
 | Model | Accuracy | Macro precision | Macro recall | Macro F1 |
 |---|---:|---:|---:|---:|
-| Decision Tree | 57.14% | 48.00% | 50.00% | 44.76% |
-| Random Forest | 71.43% | 70.00% | 70.00% | 66.67% |
+| Decision Tree | 33.33% | 25.00% | 33.33% | 27.78% |
+| Random Forest | 33.33% | 17.86% | 28.57% | 20.00% |
 
-These numbers are from the small synthetic dataset. They are not evidence of
-real student performance or clinical/educational validity.
+These numbers are from a grouped holdout of six synthetic rows. There are zero
+real teacher-labeled rows. They are not evidence of real student performance
+or clinical/educational validity; see the model card and JSON evaluation
+artifact for per-class metrics and limitations.
+
+## OCR evaluation
+
+Line-level exact match on a real handwritten set is **not measured**; no
+human-transcribed evaluation set is currently available. Run
+`python backend\evaluate_ocr.py` to see this status, or provide a JSONL manifest
+with real handwritten samples (`source`, `image_path`, and `expected_lines`) to
+evaluate a configured OCR provider. Synthetic/generated images are not an
+acceptable substitute for the real handwritten evaluation set.
 
 ## Manual verification still required
 

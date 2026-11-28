@@ -1,8 +1,10 @@
 import json
-import io
+import hashlib
 import os
 import re
+import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -10,11 +12,11 @@ from uuid import uuid4
 import joblib
 import pandas as pd
 import httpx
-import pytesseract
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+import sympy as sp
+from groq import APIError
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -22,24 +24,28 @@ from .auth import (
     get_current_user,
     get_optional_user,
     hash_password,
+    validate_secret_configuration,
     verify_password,
 )
 from .database import Base, engine, get_db
 from .models import (
+    AssessmentAttempt,
     AssessmentHistory,
+    AssessmentSession,
+    BugBankEntry,
     ClassRoom,
     MasteryRecord,
+    MisconceptionPrediction,
     StudentClass,
     TeacherIntervention,
     User,
     VideoRecommendationCache,
 )
+from .ocr.pipeline import scan_lines, segment_lines
+from .ocr.providers import get_ocr_provider
 
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
-configured_tesseract = os.getenv("TESSERACT_CMD")
-if configured_tesseract:
-    pytesseract.pytesseract.tesseract_cmd = configured_tesseract
 CURRICULUM_PROFILES_PATH = WORKSPACE_ROOT / "curriculum" / "profiles.json"
 CONCEPTS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "fractions.json"
 QUESTIONS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "questions.json"
@@ -90,6 +96,7 @@ class AssessmentQuestion(BaseModel):
 
 class AssessmentStartResponse(BaseModel):
     assessment_id: str
+    owner_token: str | None = None
     question: AssessmentQuestion
     remaining: int
 
@@ -98,7 +105,8 @@ class AssessmentAnswerRequest(BaseModel):
     assessment_id: str
     question_id: str
     response: str
-    time_taken_seconds: int = 0
+    time_taken_ms: int = 0
+    confidence_before: int = Field(default=3, ge=1, le=5)
 
 
 class AssessmentAnswerResponse(BaseModel):
@@ -107,6 +115,7 @@ class AssessmentAnswerResponse(BaseModel):
     question: AssessmentQuestion | None
     remaining: int
     complete: bool
+    confidence_pattern: str
 
 
 class AssessmentResult(BaseModel):
@@ -163,7 +172,6 @@ class MisconceptionPredictionRequest(BaseModel):
     question_id: str
     expected_answer: str
     student_response: str
-    evidence_quality: Literal["low", "medium", "high"] = "low"
 
 
 class MisconceptionPredictionResponse(BaseModel):
@@ -180,6 +188,7 @@ class TutorRequest(BaseModel):
     curriculum_profile: str = "in-ncert-cbse"
     topic: str = "adding-unlike-fractions"
     student_response: str | None = None
+    hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"] = "nudge"
 
 
 class TutorResponse(BaseModel):
@@ -187,6 +196,25 @@ class TutorResponse(BaseModel):
     source: Literal["groq", "reviewed_fallback"]
     uncertainty_notice: str
     suggested_practice: list[str]
+    hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"]
+    solution_steps: list[str]
+    steps_verified: bool
+
+
+class BugBankItem(BaseModel):
+    concept_id: str
+    concept_name: str
+    error_tag: str
+    first_seen: datetime
+    last_seen: datetime
+    count: int
+    status: Literal["persisting", "improving", "resolved", "reappeared"]
+    confidence_pattern: str | None = None
+
+
+class BugBankResponse(BaseModel):
+    entries: list[BugBankItem]
+    confidence_patterns: dict[str, int]
 
 
 class PracticeRequest(BaseModel):
@@ -260,6 +288,7 @@ class ConceptMappingsResponse(BaseModel):
 
 
 class InterventionRequest(BaseModel):
+    class_id: str
     student_id: str
     concept_id: str
     recommendation: str
@@ -273,21 +302,59 @@ class InterventionResponse(BaseModel):
     status: str
 
 
-class OCRCheckResponse(BaseModel):
-    extracted_text: str
-    normalized_text: str
-    expected_answer: str
-    matches_expected: bool
-    confidence_percent: int
-    uncertainty_status: Literal["low_uncertainty", "uncertain", "insufficient_evidence"]
-    feedback: str
+class WorksheetQuestion(BaseModel):
+    id: str
+    concept_id: str
+    difficulty: str
+    prompt: str
+    options: list[str]
+    answer: str
+    explanation: str
 
 
-ASSESSMENTS: dict[str, dict] = {}
+class RemedialWorksheetResponse(BaseModel):
+    class_id: str
+    concept_id: str | None
+    questions: list[WorksheetQuestion]
+    answers_verified: bool
+    notice: str
+
+
+class OCRLineResponse(BaseModel):
+    line_id: str
+    latex: str
+    confidence: float | None
+    bbox: dict[str, int]
+    confirmed: bool = False
+
+
+class OCRScanResponse(BaseModel):
+    lines: list[OCRLineResponse]
+    provider: str
+    notice: str
+
+
+class StepVerifyRequest(BaseModel):
+    lines: list[OCRLineResponse]
+
+
+class VerifiedStepResponse(BaseModel):
+    line_id: str
+    latex: str
+    status: Literal["valid", "invalid", "unverifiable"]
+    message: str
+    error_hypotheses: list[str]
+
+
+class StepVerifyResponse(BaseModel):
+    lines: list[VerifiedStepResponse]
+    first_invalid_line_id: str | None
+    notice: str
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_secret_configuration()
     Base.metadata.create_all(bind=engine)
     yield
 
@@ -370,7 +437,6 @@ def reset_demo() -> dict:
             ],
         }
     )
-    ASSESSMENTS.clear()
     return {"reset": True, "demonstration": True}
 
 
@@ -437,10 +503,9 @@ def reviewed_fraction_fallback(topic: str, student_response: str | None) -> str:
     if topic == "adding-unlike-fractions":
         if student_response:
             return (
-                "Let us check your response step by step. First find a common denominator. "
-                "For 1/4 + 1/2, rewrite 1/2 as 2/4. Then add the numerators: "
-                "1/4 + 2/4 = 3/4. Do not add the denominators. "
-                f"The submitted response {student_response} may indicate denominator or operation confusion."
+                f"You submitted {student_response}. Let us compare the steps with a "
+                "similar example: first rewrite both fractions with a common "
+                "denominator, then add the numerators."
             )
         return (
             "To add fractions with unlike denominators, first rewrite each fraction "
@@ -453,11 +518,128 @@ def reviewed_fraction_fallback(topic: str, student_response: str | None) -> str:
             "the numerator and denominator by the same non-zero number. "
             "For example, 1/2 = 2/4 because both terms were multiplied by 2."
         )
-    return (
-        "Start by identifying the given quantity, what operation the question asks for, "
-        "and an equivalent form that is easier to work with. Avoid using a formula "
-        "until you can explain why it applies."
+    algebra_hints = {
+        "algebraic-expressions": (
+            "Read the expression as operations on an unknown. For example, 'five more "
+            "than x' is x + 5. Keep like terms together and explain what each term means."
+        ),
+        "one-step-linear-equations": (
+            "An equation is a balance. Identify the operation applied to the variable, "
+            "then undo it using the same operation on both sides."
+        ),
+        "linear-equations": (
+            "Keep both sides balanced while isolating the variable. Undo addition or "
+            "subtraction first, then undo multiplication or division."
+        ),
+    }
+    return algebra_hints.get(
+        topic,
+        "Identify the quantities and the relationship between them. Choose a small "
+        "step that preserves equality, and explain why it is valid.",
     )
+
+
+def tutor_solution_steps(topic: str) -> list[str]:
+    examples = {
+        "adding-unlike-fractions": [
+            "1/4 + 1/2",
+            "1/4 + 2/4",
+            "3/4",
+        ],
+        "equivalent-fractions": ["1/2", "2/4"],
+        "algebraic-expressions": ["x + 5", "5 + x"],
+        "one-step-linear-equations": ["x + 4 = 9", "x = 5"],
+        "linear-equations": ["3*x - 6 = 12", "3*x = 18", "x = 6"],
+    }
+    steps = examples.get(topic, [])
+    if not steps:
+        return []
+    from .ocr.verification import verify_steps
+
+    checked, _ = verify_steps(
+        [
+            {
+                "line_id": f"step-{index + 1}",
+                "latex": step,
+                "confidence": 1.0,
+                "confirmed": True,
+            }
+            for index, step in enumerate(steps)
+        ]
+    )
+    if any(step.status == "invalid" for step in checked):
+        return []
+    if any(step.status == "unverifiable" for step in checked[1:]):
+        return []
+    return steps
+
+
+def confidence_pattern(correct: bool, confidence: int) -> str:
+    if correct and confidence <= 2:
+        return "unsure_right"
+    if not correct and confidence >= 4:
+        return "confident_wrong"
+    if correct and confidence >= 4:
+        return "confident_right"
+    if not correct and confidence <= 2:
+        return "unsure_wrong"
+    return "moderate_right" if correct else "moderate_wrong"
+
+
+def update_bug_bank(
+    db: Session,
+    student_id: str | None,
+    question: dict,
+    response: str,
+    correct: bool,
+    confidence: int,
+) -> str:
+    tag = question.get("distractor_tags", {}).get(response.strip().lower())
+    if not correct and student_id:
+        tag = tag or "unclassified_error"
+        entry = (
+            db.query(BugBankEntry)
+            .filter(
+                BugBankEntry.student_id == student_id,
+                BugBankEntry.concept_id == question["concept_id"],
+                BugBankEntry.error_tag == tag,
+            )
+            .first()
+        )
+        now = datetime.now(timezone.utc)
+        if entry is None:
+            db.add(
+                BugBankEntry(
+                    student_id=student_id,
+                    concept_id=question["concept_id"],
+                    error_tag=tag,
+                    first_seen=now,
+                    last_seen=now,
+                    count=1,
+                    status="persisting",
+                    correct_streak=0,
+                )
+            )
+        else:
+            entry.last_seen = now
+            entry.count += 1
+            entry.status = "reappeared" if entry.status == "resolved" else "persisting"
+            entry.correct_streak = 0
+    elif student_id:
+        entries = (
+            db.query(BugBankEntry)
+            .filter(
+                BugBankEntry.student_id == student_id,
+                BugBankEntry.concept_id == question["concept_id"],
+                BugBankEntry.status != "resolved",
+            )
+            .all()
+        )
+        for entry in entries:
+            entry.last_seen = datetime.now(timezone.utc)
+            entry.correct_streak += 1
+            entry.status = "resolved" if entry.correct_streak >= 2 else "improving"
+    return confidence_pattern(correct, confidence)
 
 
 @app.post("/api/v1/tutor/explain", response_model=TutorResponse)
@@ -465,90 +647,134 @@ def tutor_explain(
     request: TutorRequest,
     current_user: User | None = Depends(get_optional_user),
 ) -> TutorResponse:
+    level = request.hint_level
+    verified_steps = tutor_solution_steps(request.topic)
+    practice = [
+        item["prompt"]
+        for item in load_questions()
+        if item["concept_id"] == request.topic
+    ][:3]
+    if level == "full_solution":
+        if verified_steps:
+            answer = "Here is a verified worked example for this topic."
+            steps_verified = True
+        else:
+            answer = (
+                "I do not have a supported, symbolically verified worked example "
+                "for this topic yet. Ask for a concept hint or choose a reviewed topic."
+            )
+            steps_verified = False
+        return TutorResponse(
+            answer=answer,
+            source="reviewed_fallback",
+            uncertainty_notice=(
+                "Only the displayed symbolic steps are checked; they are a topic "
+                "example and may not solve a different problem statement."
+            ),
+            suggested_practice=practice,
+            hint_level=level,
+            solution_steps=verified_steps,
+            steps_verified=steps_verified,
+        )
+
+    if level == "worked_step":
+        answer = (
+            f"For example, the first transformation is "
+            f"{verified_steps[0]} → {verified_steps[1]}."
+            if len(verified_steps) > 1
+            else reviewed_fraction_fallback(request.topic, request.student_response)
+        )
+        return TutorResponse(
+            answer=answer,
+            source="reviewed_fallback",
+            uncertainty_notice=(
+                "This is one verified topic example. Use “Show full solution” "
+                "to reveal the complete checked example."
+            ),
+            suggested_practice=practice,
+            hint_level=level,
+            solution_steps=verified_steps[:2],
+            steps_verified=len(verified_steps) > 1,
+        )
+
     fallback = reviewed_fraction_fallback(request.topic, request.student_response)
+    if level == "nudge":
+        fallback = (
+            "What is the question asking you to find? Which quantity or operation "
+            "could you identify first?"
+        )
+    elif level == "concept_hint":
+        fallback = reviewed_fraction_fallback(request.topic, None)
+
     api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        return TutorResponse(
-            answer=fallback,
-            source="reviewed_fallback",
-            uncertainty_notice=(
-                "This is a reviewed fallback explanation. Groq is not configured."
-            ),
-            suggested_practice=[
-                "Explain why 1/2 can be written as 2/4.",
-                "Find 1/3 + 1/6.",
-                "Check whether 3/6 can be simplified.",
-            ],
-        )
+    if api_key:
+        try:
+            from groq import Groq
 
-    try:
-        from groq import Groq
+            age_context = (
+                "Use clear, encouraging age-appropriate language."
+                if request.educational_level in ("primary", "middle")
+                else "Use clear and appropriately rigorous language."
+            )
+            completion = Groq(api_key=api_key).chat.completions.create(
+                model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+                temperature=0.2,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a Socratic mathematics tutor. Give only a short "
+                            f"{level.replace('_', ' ')} for the supplied topic. Do not "
+                            "give the final answer or a complete worked solution. "
+                            f"{age_context} Do not infer a misconception from one error."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Topic: {request.topic}\nQuestion: {request.message}\n"
+                            f"Student attempt: {request.student_response or 'not supplied'}"
+                        ),
+                    },
+                ],
+            )
+            generated = completion.choices[0].message.content
+            if generated and not re.search(
+                r"(?:=|\\frac|\\sqrt|\b\d+\s*/\s*\d+|\b\d+\s*[+*/-]\s*\d+)",
+                generated,
+            ):
+                fallback = generated.strip()
+                source: Literal["groq", "reviewed_fallback"] = "groq"
+                notice = "AI-generated Socratic hint; request a verified worked example for checked steps."
+            else:
+                source = "reviewed_fallback"
+                notice = (
+                    "Groq returned no safe hint or included an unverified calculation; "
+                    "using a topic-specific fallback."
+                )
+        except (
+            APIError,
+            ImportError,
+            httpx.HTTPError,
+            RuntimeError,
+            KeyError,
+            IndexError,
+        ):
+            source = "reviewed_fallback"
+            notice = "Groq was unavailable; using a topic-specific fallback."
+    else:
+        source = "reviewed_fallback"
+        notice = "Groq is not configured; using a topic-specific fallback."
 
-        age_context = (
-            "Use clear, encouraging age-appropriate language."
-            if request.educational_level in ("primary", "middle")
-            else "Use clear and appropriately rigorous language."
-        )
-        user_context = (
-            f"Curriculum profile: {request.curriculum_profile}. "
-            f"Educational level: {request.educational_level}. "
-            f"Current topic: {request.topic}. "
-        )
-        if current_user:
-            user_context += f"Learner level: {current_user.educational_level}. "
-        if request.student_response:
-            user_context += f"The learner submitted: {request.student_response}. "
-
-        client = Groq(api_key=api_key)
-        completion = client.chat.completions.create(
-            model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
-            temperature=0.2,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are MathMitra, a mathematics learning tutor. Teach conceptual "
-                        "reasoning, show steps, and encourage the learner to verify work. "
-                        f"{age_context} Do not treat a single wrong answer as proof of a "
-                        "misconception. Keep personal data out of the answer."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": f"{user_context}\nLearner question: {request.message}",
-                },
-            ],
-        )
-        answer = completion.choices[0].message.content
-        if not answer:
-            raise RuntimeError("Groq returned no explanation.")
-        return TutorResponse(
-            answer=answer.strip(),
-            source="groq",
-            uncertainty_notice=(
-                "AI-generated explanation: verify important calculations and use "
-                "the reviewed fallback if anything appears inconsistent."
-            ),
-            suggested_practice=[
-                "Try one parallel example with a different denominator.",
-                "Rewrite the result in simplest form.",
-                "Explain each step in words.",
-            ],
-        )
-    except Exception:
-        return TutorResponse(
-            answer=fallback,
-            source="reviewed_fallback",
-            uncertainty_notice=(
-                "Groq was unavailable or returned an invalid response. This is a "
-                "reviewed fallback explanation."
-            ),
-            suggested_practice=[
-                "Explain why 1/2 can be written as 2/4.",
-                "Find 1/3 + 1/6.",
-                "Check whether 3/6 can be simplified.",
-            ],
-        )
+    return TutorResponse(
+        answer=fallback,
+        source=source,
+        uncertainty_notice=notice,
+        suggested_practice=practice,
+        hint_level=level,
+        solution_steps=[],
+        steps_verified=False,
+    )
 
 
 @app.post("/api/v1/practice/generate", response_model=PracticeResponse)
@@ -816,14 +1042,52 @@ def recommend_learning_path(
 )
 def predict_misconception(
     request: MisconceptionPredictionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> MisconceptionPredictionResponse:
     if request.student_response.strip() == request.expected_answer.strip():
         raise HTTPException(
             status_code=422,
             detail="A correct answer does not need misconception classification.",
         )
-    if request.evidence_quality == "low":
-        return MisconceptionPredictionResponse(
+    user_attempts = (
+        db.query(AssessmentAttempt)
+        .filter(
+            AssessmentAttempt.user_id == current_user.id,
+            AssessmentAttempt.concept_id == request.topic,
+            AssessmentAttempt.correct.is_(False),
+        )
+        .order_by(AssessmentAttempt.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    evidence_question_ids = {attempt.question_id for attempt in user_attempts}
+    if len(user_attempts) >= 3 and len(evidence_question_ids) >= 2:
+        evidence_quality = "high"
+    elif len(user_attempts) >= 2:
+        evidence_quality = "medium"
+    else:
+        evidence_quality = "low"
+
+    def persist(
+        prediction: MisconceptionPredictionResponse,
+    ) -> MisconceptionPredictionResponse:
+        db.add(
+            MisconceptionPrediction(
+                student_id=current_user.id,
+                question_id=request.question_id,
+                response=request.student_response,
+                predicted_category=prediction.predicted_category,
+                confidence=prediction.confidence,
+                uncertainty_status=prediction.uncertainty_status,
+                evidence_count=len(user_attempts),
+            )
+        )
+        db.commit()
+        return prediction
+
+    if evidence_quality == "low":
+        return persist(MisconceptionPredictionResponse(
             predicted_category="insufficient evidence",
             confidence=0.0,
             uncertainty_status="insufficient_evidence",
@@ -834,9 +1098,9 @@ def predict_misconception(
             suggested_next_diagnostic_step=(
                 "Ask one prerequisite question and compare the response pattern."
             ),
-        )
+        ))
     if not MODEL_PATH.exists():
-        return MisconceptionPredictionResponse(
+        return persist(MisconceptionPredictionResponse(
             predicted_category="insufficient evidence",
             confidence=0.0,
             uncertainty_status="insufficient_evidence",
@@ -847,11 +1111,33 @@ def predict_misconception(
             suggested_next_diagnostic_step=(
                 "Use a prerequisite review and verify understanding with more attempts."
             ),
-        )
+        ))
 
     try:
         artifact = joblib.load(MODEL_PATH)
         pipeline = artifact["pipeline"]
+        attempt_count = (
+            db.query(AssessmentAttempt)
+            .filter(
+                AssessmentAttempt.user_id == current_user.id,
+                AssessmentAttempt.concept_id == request.topic,
+            )
+            .count()
+        )
+        from .ocr.verification import error_hypotheses
+
+        hypotheses = error_hypotheses(
+            request.expected_answer,
+            request.student_response,
+        )
+        topic_lower = request.topic.lower()
+        operation_pattern = (
+            "add_fractions"
+            if "fraction" in topic_lower or "adding" in topic_lower
+            else "solve_equation"
+            if "equation" in topic_lower or "linear" in topic_lower
+            else "general_math"
+        )
         features = pd.DataFrame(
             [
                 {
@@ -861,6 +1147,10 @@ def predict_misconception(
                     "question_id": request.question_id,
                     "expected_answer": request.expected_answer,
                     "student_response": request.student_response,
+                    "operation_pattern": operation_pattern,
+                    "question_template": re.sub(r"\d+", "N", request.question_id),
+                    "step_index": attempt_count + 1,
+                    "ocr_hypothesis": ",".join(hypotheses),
                 }
             ]
         )
@@ -869,7 +1159,7 @@ def predict_misconception(
         confidence = float(probabilities[index])
         category = str(pipeline.classes_[index])
     except (OSError, KeyError, ValueError):
-        return MisconceptionPredictionResponse(
+        return persist(MisconceptionPredictionResponse(
             predicted_category="insufficient evidence",
             confidence=0.0,
             uncertainty_status="insufficient_evidence",
@@ -877,24 +1167,24 @@ def predict_misconception(
             suggested_next_diagnostic_step=(
                 "Retry with a reviewed question and collect another attempt."
             ),
-        )
+        ))
 
     uncertain = confidence < 0.45
-    return MisconceptionPredictionResponse(
+    return persist(MisconceptionPredictionResponse(
         predicted_category="insufficient evidence" if uncertain else category,
         confidence=confidence,
         uncertainty_status="uncertain" if uncertain else "low_uncertainty",
         relevant_evidence=[
             f"The incorrect response was {request.student_response}.",
             f"The expected response was {request.expected_answer}.",
-            f"Classifier evidence quality was marked {request.evidence_quality}.",
+            f"Evidence quality was computed as {evidence_quality} from this learner's attempt history.",
         ],
         suggested_next_diagnostic_step=(
             "Ask a closely related prerequisite question before treating this as a confirmed misconception."
             if uncertain
             else "Compare this prediction with at least one additional attempt and then recommend a targeted review."
         ),
-    )
+    ))
 
 
 @app.get(
@@ -933,39 +1223,184 @@ def load_questions() -> list[dict]:
     return questions
 
 
-def normalize_ocr_math(text: str) -> str:
-    normalized = text.strip().lower()
-    replacements = {
-        "\u2013": "-",
-        "\u2014": "-",
-        "\u2212": "-",
-        "\u00d7": "*",
-        "\u00f7": "/",
-        "\u221a": "sqrt",
-        "\u00bd": "1/2",
-        "\u00bc": "1/4",
-        "\u00be": "3/4",
-    }
-    for old, new in replacements.items():
-        normalized = normalized.replace(old, new)
-    normalized = re.sub(r"(?i)\b(answer|result)\b", "", normalized)
-    normalized = re.sub(r"\s+", "", normalized)
-    normalized = normalized.replace("–", "-").replace("—", "-")
-    return normalized
+def verify_question_answer(question: dict) -> bool:
+    prompt = str(question["prompt"]).strip()
+    answer = str(question["answer"]).strip()
+    options = [str(option).strip() for option in question.get("options", [])]
+    if answer not in options or answer in question.get("distractor_tags", {}):
+        return False
+
+    from .ocr.verification import parse_latex_math
+
+    def expression(value: str) -> sp.Expr:
+        implicit_multiplication = re.sub(r"(?<=\d)(?=[a-zA-Z(])", "*", value)
+        implicit_multiplication = re.sub(
+            r"(?<=[a-zA-Z)])(?=[\d(])", "*", implicit_multiplication
+        )
+        return parse_latex_math(implicit_multiplication)
+
+    equation_match = re.search(r"\bsolve\s+(.+?)(?:[?.]|$)", prompt, re.IGNORECASE)
+    if equation_match and "=" in equation_match.group(1):
+        equation = expression(equation_match.group(1))
+        variable = sp.Symbol("x")
+        roots = sp.solve(equation, variable)
+        try:
+            answer_value = expression(answer)
+        except (ValueError, SyntaxError, TypeError):
+            return False
+        return len(roots) == 1 and sp.simplify(roots[0] - answer_value) == 0
+
+    fractions = re.search(r"(\d+/\d+)\s*\+\s*(\d+/\d+)", prompt)
+    if fractions:
+        expected = sp.Rational(fractions.group(1)) + sp.Rational(fractions.group(2))
+        try:
+            return sp.simplify(expected - sp.Rational(answer)) == 0
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    equivalent_source = re.search(
+        r"equivalent to\s+(\d+/\d+)", prompt, re.IGNORECASE
+    )
+    if equivalent_source:
+        try:
+            return sp.Rational(answer) == sp.Rational(equivalent_source.group(1))
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    completion = re.search(
+        r"(\d+)/(\d+)\s*=\s*(\d+|\?)\s*/\s*(\d+|\?)", prompt
+    )
+    if completion and "?" in completion.groups():
+        numerator, denominator, right_numerator, right_denominator = completion.groups()
+        if right_numerator == "?":
+            expected_value = sp.Rational(int(numerator) * int(right_denominator), int(denominator))
+        else:
+            expected_value = sp.Rational(int(right_numerator) * int(denominator), int(numerator))
+        try:
+            return sp.Rational(answer) == expected_value
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    simplify_fraction = re.search(
+        r"\bsimplify\s+(\d+/\d+)", prompt, re.IGNORECASE
+    )
+    if simplify_fraction:
+        try:
+            return sp.Rational(answer) == sp.Rational(simplify_fraction.group(1))
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    simplify_match = re.search(
+        r"\bsimplify\s+(.+?)(?:\s+to lowest terms)?[?.]?$", prompt, re.IGNORECASE
+    )
+    if simplify_match:
+        try:
+            return sp.simplify(
+                expression(simplify_match.group(1)) - expression(answer)
+            ) == 0
+        except (ValueError, SyntaxError, TypeError, ZeroDivisionError):
+            return False
+
+    expand_match = re.search(r"\bexpand\s+(.+?)[?.]?$", prompt, re.IGNORECASE)
+    if expand_match:
+        try:
+            return sp.expand(expression(expand_match.group(1))) == sp.expand(
+                expression(answer)
+            )
+        except (ValueError, SyntaxError, TypeError, ZeroDivisionError):
+            return False
+
+    shaded = re.search(r"(\d+)\s+(?:of|out of)\s+(\d+)\s+equal parts", prompt)
+    if shaded:
+        return sp.Rational(answer) == sp.Rational(
+            int(shaded.group(1)), int(shaded.group(2))
+        )
+    shaded = re.search(
+        r"(\d+)\s+equal parts.*?(\d+)\s+(?:are\s+)?shaded", prompt, re.IGNORECASE
+    )
+    if shaded:
+        return sp.Rational(answer) == sp.Rational(
+            int(shaded.group(2)), int(shaded.group(1))
+        )
+
+    visual = question.get("visual")
+    if visual:
+        shaded_count = str(visual).count("●")
+        total_count = shaded_count + str(visual).count("○")
+        if total_count:
+            return sp.Rational(answer) == sp.Rational(shaded_count, total_count)
+
+    more_than = re.search(
+        r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+more than x",
+        prompt,
+        re.IGNORECASE,
+    )
+    if more_than:
+        word_numbers = {
+            "one": 1,
+            "two": 2,
+            "three": 3,
+            "four": 4,
+            "five": 5,
+            "six": 6,
+            "seven": 7,
+            "eight": 8,
+            "nine": 9,
+            "ten": 10,
+        }
+        added_value = word_numbers.get(
+            more_than.group(1).lower(),
+            int(more_than.group(1))
+            if more_than.group(1).isdigit()
+            else 0,
+        )
+        try:
+            return sp.simplify(
+                expression(answer) - (sp.Symbol("x") + added_value)
+            ) == 0
+        except (ValueError, SyntaxError, TypeError):
+            return False
+
+    twice_then_add = re.search(
+        r"twice x.*?add\s+(\d+)", prompt, re.IGNORECASE
+    )
+    if twice_then_add:
+        try:
+            return sp.simplify(
+                expression(answer)
+                - (2 * sp.Symbol("x") + int(twice_then_add.group(1)))
+            ) == 0
+        except (ValueError, SyntaxError, TypeError):
+            return False
+
+    return False
 
 
-def extract_final_answer(normalized_text: str) -> str:
-    if "=" in normalized_text:
-        return normalize_ocr_math(normalized_text.rsplit("=", 1)[-1])
-    lines = normalized_text.splitlines()
-    return normalize_ocr_math(lines[-1]) if lines else normalized_text
+def owner_token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
-@app.post("/api/v1/ocr/check", response_model=OCRCheckResponse)
-async def check_uploaded_solution(
+def require_assessment_owner(
+    assessment: AssessmentSession,
+    current_user: User | None,
+    owner_token: str | None,
+) -> None:
+    if assessment.user_id:
+        if current_user is None or current_user.id != assessment.user_id:
+            raise HTTPException(status_code=403, detail="Assessment owner required.")
+        return
+    expected = assessment.owner_token_hash
+    if not owner_token or not expected:
+        raise HTTPException(status_code=401, detail="Assessment owner token required.")
+    if not secrets.compare_digest(owner_token_digest(owner_token), expected):
+        raise HTTPException(status_code=403, detail="Invalid assessment owner token.")
+
+
+@app.post("/api/v1/ocr/scan", response_model=OCRScanResponse)
+async def scan_uploaded_solution(
     file: UploadFile = File(...),
-    question_id: str = Form(...),
-) -> OCRCheckResponse:
+    current_user: User = Depends(get_current_user),
+) -> OCRScanResponse:
     allowed_types = {"image/jpeg", "image/png", "image/webp"}
     if file.content_type not in allowed_types:
         raise HTTPException(
@@ -982,113 +1417,74 @@ async def check_uploaded_solution(
             detail="The uploaded image must be 10 MB or smaller.",
         )
 
-    questions = {question["id"]: question for question in load_questions()}
-    question = questions.get(question_id)
-    if question is None:
-        raise HTTPException(status_code=404, detail="Unknown assessment question.")
-    expected_answer = str(question["answer"])
-
     try:
-        with Image.open(io.BytesIO(image_bytes)) as source:
-            source.load()
-            if source.width * source.height > 60_000_000:
-                raise HTTPException(
-                    status_code=413,
-                    detail="The uploaded image resolution is too large.",
-                )
-            image = ImageOps.exif_transpose(source).convert("RGB")
-            image.thumbnail((2400, 2400))
-            image = ImageOps.autocontrast(ImageOps.grayscale(image))
-            image = image.filter(ImageFilter.MedianFilter(size=3))
-            image = ImageEnhance.Contrast(image).enhance(2.0)
-    except HTTPException:
-        raise
-    except (OSError, ValueError):
+        segments = segment_lines(image_bytes)
+    except ValueError as exc:
+        if "resolution" in str(exc):
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         raise HTTPException(
             status_code=422,
-            detail="The uploaded file is not a readable image.",
-        )
-
+            detail="The uploaded file is not a supported readable image.",
+        ) from exc
     try:
-        extracted_text = pytesseract.image_to_string(
-            image,
-            config="--psm 6",
-            lang="eng",
-        ).strip()
-        data = pytesseract.image_to_data(
-            image,
-            config="--psm 6",
-            lang="eng",
-            output_type=pytesseract.Output.DICT,
+        provider = get_ocr_provider()
+        lines = scan_lines(image_bytes, provider)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(
+            status_code=502,
+            detail="The configured OCR provider could not process this image.",
         )
-        confidences = [
-            float(confidence)
-            for confidence in data.get("conf", [])
-            if str(confidence).replace(".", "", 1).isdigit()
-            and float(confidence) >= 0
-        ]
-        confidence_percent = (
-            round(sum(confidences) / len(confidences))
-            if confidences
-            else 0
-        )
-    except (pytesseract.TesseractNotFoundError, OSError):
-        return OCRCheckResponse(
-            extracted_text="",
-            normalized_text="",
-            expected_answer=expected_answer,
-            matches_expected=False,
-            confidence_percent=0,
-            uncertainty_status="insufficient_evidence",
-            feedback=(
-                "OCR is unavailable because the Tesseract engine could not run. "
-                "Please enter the answer manually."
-            ),
-        )
-
-    normalized_full = normalize_ocr_math(extracted_text)
-    candidate = extract_final_answer(extracted_text)
-    normalized_expected = normalize_ocr_math(expected_answer)
-    matches = bool(
-        candidate == normalized_expected
-        or normalized_full == normalized_expected
-        or (
-            len(normalized_expected) <= 12
-            and re.search(
-                rf"(^|[^a-z0-9]){re.escape(normalized_expected)}([^a-z0-9]|$)",
-                normalized_full,
+    return OCRScanResponse(
+        lines=[
+            OCRLineResponse(
+                line_id=line.line_id,
+                latex=line.latex,
+                confidence=line.confidence,
+                bbox=line.bbox,
+                confirmed=False,
             )
-        )
+            for line in lines
+        ],
+        provider=provider.__class__.__name__,
+        notice=(
+            "The uploaded image is processed in memory and not retained. "
+            "Confirm or edit each line before step verification."
+        ),
     )
 
-    if not extracted_text:
-        uncertainty_status: Literal[
-            "low_uncertainty",
-            "uncertain",
-            "insufficient_evidence",
-        ] = "insufficient_evidence"
-        feedback = "No readable mathematical text was detected."
-    elif confidence_percent < 55:
-        uncertainty_status = "uncertain"
-        feedback = "The image was OCR-readable but the confidence is low."
-    elif matches:
-        uncertainty_status = "low_uncertainty"
-        feedback = "The uploaded solution appears to contain the expected result."
-    else:
-        uncertainty_status = "uncertain"
-        feedback = (
-            "The uploaded text does not clearly match the expected result. "
-            "Review the student's steps rather than assuming the whole solution is wrong."
-        )
 
-    return OCRCheckResponse(
-        extracted_text=extracted_text,
-        normalized_text=candidate or normalized_full,
-        expected_answer=expected_answer,
-        matches_expected=matches,
-        confidence_percent=confidence_percent,
-        uncertainty_status=uncertainty_status,
-        feedback=feedback,
+@app.post("/api/v1/steps/verify", response_model=StepVerifyResponse)
+def verify_solution_steps(
+    request: StepVerifyRequest,
+    current_user: User = Depends(get_current_user),
+) -> StepVerifyResponse:
+    if not request.lines:
+        raise HTTPException(status_code=422, detail="At least one solution line is required.")
+    if len(request.lines) > 40:
+        raise HTTPException(status_code=422, detail="Verify at most 40 steps at a time.")
+    from .ocr.verification import verify_steps
+
+    lines, first_invalid = verify_steps(
+        [line.model_dump() for line in request.lines]
+    )
+    return StepVerifyResponse(
+        lines=[
+            VerifiedStepResponse(
+                line_id=line.line_id,
+                latex=line.latex,
+                status=line.status,
+                message=line.message,
+                error_hypotheses=line.error_hypotheses,
+            )
+            for line in lines
+        ],
+        first_invalid_line_id=first_invalid,
+        notice=(
+            "Symbolic verification is conservative. Unsupported or unconfirmed "
+            "steps are marked unverifiable, not incorrect."
+        ),
     )
 
 
@@ -1123,6 +1519,7 @@ def curriculum_mappings() -> ConceptMappingsResponse:
 def start_assessment(
     request: AssessmentStartRequest,
     current_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
 ) -> AssessmentStartResponse:
     concepts = {concept["id"]: concept for concept in load_concepts()}
     if request.concept_id not in concepts:
@@ -1140,93 +1537,176 @@ def start_assessment(
         )
 
     assessment_id = str(uuid4())
-    ASSESSMENTS[assessment_id] = {
-        "concept_id": request.concept_id,
-        "user_id": current_user.id if current_user else None,
-        "queue": [question["id"] for question in questions],
-        "asked": [],
-        "correct": 0,
-        "total": 0,
-    }
-    state = ASSESSMENTS[assessment_id]
-    question = next(
-        item for item in load_questions() if item["id"] == state["queue"][0]
+    owner_token = secrets.token_urlsafe(32) if current_user is None else None
+    queue = [{"question_id": item["id"], "depth": 0} for item in questions]
+    session = AssessmentSession(
+        id=assessment_id,
+        user_id=current_user.id if current_user else None,
+        owner_token_hash=owner_token_digest(owner_token) if owner_token else None,
+        concept_id=request.concept_id,
+        question_queue=json.dumps(queue),
+        asked_question_ids="[]",
+        status="in_progress",
     )
+    db.add(session)
+    db.commit()
+    question = questions[0]
     return AssessmentStartResponse(
         assessment_id=assessment_id,
+        owner_token=owner_token,
         question=AssessmentQuestion.model_validate(question),
-        remaining=len(state["queue"]),
+        remaining=len(queue),
     )
 
 
 @app.post("/api/v1/assessments/answer", response_model=AssessmentAnswerResponse)
-def answer_assessment(request: AssessmentAnswerRequest) -> AssessmentAnswerResponse:
-    state = ASSESSMENTS.get(request.assessment_id)
-    if state is None:
+def answer_assessment(
+    request: AssessmentAnswerRequest,
+    current_user: User | None = Depends(get_optional_user),
+    owner_token: str | None = Header(default=None, alias="X-Assessment-Owner-Token"),
+    db: Session = Depends(get_db),
+) -> AssessmentAnswerResponse:
+    session = (
+        db.query(AssessmentSession)
+        .filter(AssessmentSession.id == request.assessment_id)
+        .first()
+    )
+    if session is None:
         raise HTTPException(status_code=404, detail="Assessment not found.")
+    require_assessment_owner(session, current_user, owner_token)
 
     questions = {question["id"]: question for question in load_questions()}
     question = questions.get(request.question_id)
-    if question is None or not state["queue"]:
+    queue: list[dict] = json.loads(session.question_queue)
+    asked: list[str] = json.loads(session.asked_question_ids)
+    if question is None or not queue or session.status != "in_progress":
         raise HTTPException(status_code=400, detail="Invalid assessment question.")
 
-    if state["queue"][0] != request.question_id:
+    current_item = queue[0]
+    if current_item["question_id"] != request.question_id:
         raise HTTPException(status_code=400, detail="Question is not active.")
-
+    if request.time_taken_ms < 0:
+        raise HTTPException(status_code=422, detail="Time taken cannot be negative.")
     normalised_response = request.response.strip().lower()
     normalised_answer = str(question["answer"]).strip().lower()
     correct = normalised_response == normalised_answer
-    state["asked"].append(request.question_id)
-    state["total"] += 1
-    if correct:
-        state["correct"] += 1
-    else:
-        concept = next(
-            item
-            for item in load_concepts()
-            if item["id"] == state["concept_id"]
+    is_prerequisite = question["concept_id"] != session.concept_id
+    error_tag = (
+        question.get("distractor_tags", {}).get(normalised_response)
+        if not correct
+        else None
+    )
+    if not correct and error_tag is None:
+        error_tag = "unclassified_error"
+    db.add(
+        AssessmentAttempt(
+            session_id=session.id,
+            user_id=session.user_id,
+            question_id=question["id"],
+            concept_id=question["concept_id"],
+            response=request.response.strip(),
+            correct=correct,
+            time_taken_ms=request.time_taken_ms,
+            confidence_before=request.confidence_before,
+            error_category=error_tag,
+            difficulty=question["difficulty"],
+            is_prerequisite=is_prerequisite,
         )
-        for prerequisite_id in concept["prerequisites"]:
-            prerequisite_questions = [
-                item
-                for item in load_questions()
-                if item["concept_id"] == prerequisite_id
-                and item["id"] not in state["asked"]
-            ]
-            if prerequisite_questions:
-                state["queue"].append(prerequisite_questions[0]["id"])
+    )
+    confidence_state = update_bug_bank(
+        db,
+        session.user_id,
+        question,
+        request.response,
+        correct,
+        request.confidence_before,
+    )
+    asked.append(request.question_id)
+    queue.pop(0)
 
-    state["queue"].pop(0)
-    complete = not state["queue"]
+    if not correct:
+        concept_map = {concept["id"]: concept for concept in load_concepts()}
+        concept = concept_map.get(question["concept_id"], {})
+        current_depth = int(current_item["depth"])
+        maximum_depth = 3
+        present_ids = {
+            item["question_id"] for item in queue
+        } | set(asked)
+        if current_depth < maximum_depth:
+            for prerequisite_id in concept.get("prerequisites", []):
+                prerequisite_questions = [
+                    item
+                    for item in questions.values()
+                    if item["concept_id"] == prerequisite_id
+                    and item["id"] not in present_ids
+                ]
+                if prerequisite_questions:
+                    queue.append(
+                        {
+                            "question_id": prerequisite_questions[0]["id"],
+                            "depth": current_depth + 1,
+                        }
+                    )
+                    present_ids.add(prerequisite_questions[0]["id"])
+
+    complete = not queue
+    session.question_queue = json.dumps(queue)
+    session.asked_question_ids = json.dumps(asked)
+    if complete:
+        session.status = "completed"
+        session.completed_at = datetime.now(timezone.utc)
+    db.commit()
+
     next_question = None
     if not complete:
         next_question = AssessmentQuestion.model_validate(
-            questions[state["queue"][0]]
+            questions[queue[0]["question_id"]]
         )
 
     return AssessmentAnswerResponse(
         correct=correct,
         explanation=question["explanation"],
         question=next_question,
-        remaining=len(state["queue"]),
+        remaining=len(queue),
         complete=complete,
+        confidence_pattern=confidence_state,
     )
 
 
 @app.get("/api/v1/assessments/results/{assessment_id}", response_model=AssessmentResult)
 def assessment_results(
     assessment_id: str,
+    current_user: User | None = Depends(get_optional_user),
+    owner_token: str | None = Header(default=None, alias="X-Assessment-Owner-Token"),
     db: Session = Depends(get_db),
 ) -> AssessmentResult:
-    state = ASSESSMENTS.get(assessment_id)
-    if state is None:
+    session = (
+        db.query(AssessmentSession)
+        .filter(AssessmentSession.id == assessment_id)
+        .first()
+    )
+    if session is None:
         raise HTTPException(status_code=404, detail="Assessment not found.")
-    if state["total"] == 0:
+    require_assessment_owner(session, current_user, owner_token)
+    if session.status != "completed":
+        raise HTTPException(status_code=409, detail="Assessment is not complete.")
+
+    attempts = (
+        db.query(AssessmentAttempt)
+        .filter(AssessmentAttempt.session_id == session.id)
+        .all()
+    )
+    target_attempts = [
+        attempt for attempt in attempts if attempt.concept_id == session.concept_id
+    ]
+    if not target_attempts:
         raise HTTPException(status_code=409, detail="Assessment has no recorded answers.")
 
     concepts = {concept["id"]: concept for concept in load_concepts()}
-    target = concepts[state["concept_id"]]
-    score_percent = round(100 * state["correct"] / state["total"])
+    target = concepts[session.concept_id]
+    correct_count = sum(attempt.correct for attempt in target_attempts)
+    total_count = len(target_attempts)
+    score_percent = round(100 * correct_count / total_count)
     if score_percent >= 75:
         mastery_band = "secure"
     elif score_percent >= 40:
@@ -1242,9 +1722,9 @@ def assessment_results(
 
     result = AssessmentResult(
         assessment_id=assessment_id,
-        concept_id=state["concept_id"],
-        correct=state["correct"],
-        total=state["total"],
+        concept_id=session.concept_id,
+        correct=correct_count,
+        total=total_count,
         score_percent=score_percent,
         mastery_band=mastery_band,
         prerequisites_to_review=prerequisites,
@@ -1255,29 +1735,29 @@ def assessment_results(
     ).first():
         db.add(
             AssessmentHistory(
-                user_id=state["user_id"],
-                concept_id=state["concept_id"],
+                user_id=session.user_id,
+                concept_id=session.concept_id,
                 assessment_id=assessment_id,
-                correct=state["correct"],
-                total=state["total"],
+                correct=correct_count,
+                total=total_count,
                 score_percent=score_percent,
                 mastery_band=mastery_band,
             )
         )
         db.commit()
-        if state["user_id"]:
+        if session.user_id:
             mastery = (
                 db.query(MasteryRecord)
                 .filter(
-                    MasteryRecord.student_id == state["user_id"],
-                    MasteryRecord.concept_id == state["concept_id"],
+                    MasteryRecord.student_id == session.user_id,
+                    MasteryRecord.concept_id == session.concept_id,
                 )
                 .first()
             )
             if mastery is None:
                 mastery = MasteryRecord(
-                    student_id=state["user_id"],
-                    concept_id=state["concept_id"],
+                    student_id=session.user_id,
+                    concept_id=session.concept_id,
                     foundation_score=0,
                     application_score=0,
                     advanced_score=0,
@@ -1285,10 +1765,28 @@ def assessment_results(
                 )
                 db.add(mastery)
             mastery.evidence_count = (mastery.evidence_count or 0) + 1
-            mastery.foundation_score = max(
-                mastery.foundation_score or 0,
-                score_percent,
-            )
+            for difficulty, field in (
+                ("foundation", "foundation_score"),
+                ("application", "application_score"),
+                ("advanced", "advanced_score"),
+            ):
+                difficulty_attempts = (
+                    db.query(AssessmentAttempt)
+                    .filter(
+                        AssessmentAttempt.user_id == session.user_id,
+                        AssessmentAttempt.concept_id == session.concept_id,
+                        AssessmentAttempt.difficulty == difficulty,
+                        AssessmentAttempt.is_prerequisite.is_(False),
+                    )
+                    .all()
+                )
+                if difficulty_attempts:
+                    difficulty_score = round(
+                        100
+                        * sum(item.correct for item in difficulty_attempts)
+                        / len(difficulty_attempts)
+                    )
+                    setattr(mastery, field, difficulty_score)
             db.commit()
     return result
 
@@ -1347,6 +1845,52 @@ def student_dashboard(
     )
 
 
+@app.get("/api/v1/student/bug-bank", response_model=BugBankResponse)
+def student_bug_bank(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BugBankResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    concepts = {concept["id"]: concept for concept in load_concepts()}
+    entries = (
+        db.query(BugBankEntry)
+        .filter(BugBankEntry.student_id == current_user.id)
+        .order_by(BugBankEntry.last_seen.desc())
+        .all()
+    )
+    attempts = (
+        db.query(AssessmentAttempt)
+        .filter(AssessmentAttempt.user_id == current_user.id)
+        .order_by(AssessmentAttempt.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    patterns: dict[str, int] = {}
+    for attempt in attempts:
+        if attempt.confidence_before is None:
+            continue
+        pattern = confidence_pattern(attempt.correct, attempt.confidence_before)
+        patterns[pattern] = patterns.get(pattern, 0) + 1
+    return BugBankResponse(
+        entries=[
+            BugBankItem(
+                concept_id=entry.concept_id,
+                concept_name=concepts.get(entry.concept_id, {}).get(
+                    "name", entry.concept_id
+                ),
+                error_tag=entry.error_tag,
+                first_seen=entry.first_seen,
+                last_seen=entry.last_seen,
+                count=entry.count,
+                status=entry.status,
+            )
+            for entry in entries
+        ],
+        confidence_patterns=patterns,
+    )
+
+
 @app.get("/api/v1/teacher/dashboard", response_model=TeacherDashboard)
 def teacher_dashboard(
     current_user: User = Depends(get_current_user),
@@ -1355,8 +1899,28 @@ def teacher_dashboard(
     if current_user.role != "teacher":
         raise HTTPException(status_code=403, detail="Teacher role required.")
 
-    students = db.query(User).filter(User.role == "student").count()
-    histories = db.query(AssessmentHistory).all()
+    owned_classes = (
+        db.query(ClassRoom.id)
+        .filter(ClassRoom.teacher_id == current_user.id)
+        .all()
+    )
+    class_ids = [class_row[0] for class_row in owned_classes]
+    enrollments = (
+        db.query(StudentClass.student_id)
+        .filter(StudentClass.class_id.in_(class_ids))
+        .all()
+        if class_ids
+        else []
+    )
+    student_ids = sorted({row[0] for row in enrollments})
+    students = len(student_ids)
+    histories = (
+        db.query(AssessmentHistory)
+        .filter(AssessmentHistory.user_id.in_(student_ids))
+        .all()
+        if student_ids
+        else []
+    )
     average_score = (
         round(sum(history.score_percent for history in histories) / len(histories))
         if histories
@@ -1479,6 +2043,26 @@ def create_intervention(
 ) -> InterventionResponse:
     if current_user.role != "teacher":
         raise HTTPException(status_code=403, detail="Teacher role required.")
+    classroom = (
+        db.query(ClassRoom)
+        .filter(
+            ClassRoom.id == request.class_id,
+            ClassRoom.teacher_id == current_user.id,
+        )
+        .first()
+    )
+    if classroom is None:
+        raise HTTPException(status_code=404, detail="Class not found.")
+    enrollment = (
+        db.query(StudentClass)
+        .filter(
+            StudentClass.class_id == classroom.id,
+            StudentClass.student_id == request.student_id,
+        )
+        .first()
+    )
+    if enrollment is None:
+        raise HTTPException(status_code=404, detail="Student is not enrolled in this class.")
     student = db.query(User).filter(User.id == request.student_id).first()
     if student is None or student.role != "student":
         raise HTTPException(status_code=404, detail="Student not found.")
@@ -1538,6 +2122,45 @@ def class_progress(
         target = concepts.get(item.concept_id)
         if item.score_percent < 75 and target and target["name"] not in weak:
             weak.append(target["name"])
+    topic_scores: dict[str, list[int]] = {}
+    topic_students: dict[str, set[str]] = {}
+    for history in histories:
+        topic_scores.setdefault(history.concept_id, []).append(history.score_percent)
+        if history.user_id:
+            topic_students.setdefault(history.concept_id, set()).add(history.user_id)
+    topic_mastery = [
+        {
+            "concept_id": topic_id,
+            "topic_name": concepts.get(topic_id, {}).get("name", topic_id),
+            "average_score": round(sum(scores) / len(scores)),
+            "student_count": len(topic_students.get(topic_id, set())),
+        }
+        for topic_id, scores in topic_scores.items()
+    ]
+    topic_mastery.sort(key=lambda item: item["average_score"])
+    students = (
+        db.query(User)
+        .filter(User.id.in_(student_ids), User.role == "student")
+        .order_by(User.name)
+        .all()
+        if student_ids
+        else []
+    )
+    attempts = (
+        db.query(AssessmentAttempt)
+        .filter(
+            AssessmentAttempt.user_id.in_(student_ids),
+            AssessmentAttempt.error_category.is_not(None),
+        )
+        .all()
+        if student_ids
+        else []
+    )
+    misconception_counts: dict[tuple[str, str], int] = {}
+    for attempt in attempts:
+        if attempt.error_category:
+            key = (attempt.concept_id, attempt.error_category)
+            misconception_counts[key] = misconception_counts.get(key, 0) + 1
     return {
         "class_id": class_id,
         "class_name": classroom.name,
@@ -1545,4 +2168,90 @@ def class_progress(
         "assessment_count": len(histories),
         "average_score": average,
         "common_weak_concepts": weak,
+        "topic_mastery": topic_mastery,
+        "students": [
+            {"id": student.id, "name": student.name, "email": student.email}
+            for student in students
+        ],
+        "misconception_heatmap": [
+            {
+                "concept_id": topic_id,
+                "topic_name": concepts.get(topic_id, {}).get("name", topic_id),
+                "error_tag": error_tag,
+                "count": count,
+            }
+            for (topic_id, error_tag), count in sorted(misconception_counts.items())
+        ],
     }
+
+
+@app.get(
+    "/api/v1/teacher/classes/{class_id}/remedial-worksheet",
+    response_model=RemedialWorksheetResponse,
+)
+def remedial_worksheet(
+    class_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> RemedialWorksheetResponse:
+    if current_user.role != "teacher":
+        raise HTTPException(status_code=403, detail="Teacher role required.")
+    classroom = (
+        db.query(ClassRoom)
+        .filter(
+            ClassRoom.id == class_id,
+            ClassRoom.teacher_id == current_user.id,
+        )
+        .first()
+    )
+    if classroom is None:
+        raise HTTPException(status_code=404, detail="Class not found.")
+    enrollments = (
+        db.query(StudentClass)
+        .filter(StudentClass.class_id == classroom.id)
+        .all()
+    )
+    student_ids = [enrollment.student_id for enrollment in enrollments]
+    histories = (
+        db.query(AssessmentHistory)
+        .filter(AssessmentHistory.user_id.in_(student_ids))
+        .all()
+        if student_ids
+        else []
+    )
+    if not histories:
+        raise HTTPException(
+            status_code=409,
+            detail="No class assessment evidence exists to target a remedial worksheet.",
+        )
+    topic_scores: dict[str, list[int]] = {}
+    for history in histories:
+        topic_scores.setdefault(history.concept_id, []).append(history.score_percent)
+    concept_id = min(
+        topic_scores,
+        key=lambda topic: sum(topic_scores[topic]) / len(topic_scores[topic]),
+    )
+    questions = [
+        question
+        for question in load_questions()
+        if question["concept_id"] == concept_id
+        and verify_question_answer(question)
+    ][:8]
+    if not questions:
+        raise HTTPException(
+            status_code=409,
+            detail="No independently verifiable worksheet questions are available for this topic.",
+        )
+    return RemedialWorksheetResponse(
+        class_id=class_id,
+        concept_id=concept_id,
+        questions=[
+            WorksheetQuestion.model_validate(question)
+            for question in questions
+        ],
+        answers_verified=all(verify_question_answer(question) for question in questions),
+        notice=(
+            "Questions target the class's lowest recorded topic average. Answer keys "
+            "were checked against the supported symbolic or arithmetic rules."
+        ),
+    )

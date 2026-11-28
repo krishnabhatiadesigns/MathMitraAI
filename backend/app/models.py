@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Integer, String
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -53,6 +53,91 @@ class AssessmentHistory(Base):
         DateTime(timezone=True),
         default=utc_now,
     )
+
+
+class AssessmentSession(Base):
+    __tablename__ = "assessment_sessions"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    user_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    owner_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    concept_id: Mapped[str] = mapped_column(String(100), index=True)
+    question_queue: Mapped[str] = mapped_column(Text)
+    asked_question_ids: Mapped[str] = mapped_column(Text, default="[]")
+    status: Mapped[str] = mapped_column(String(20), default="in_progress", index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+
+class AssessmentAttempt(Base):
+    __tablename__ = "assessment_attempts"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    session_id: Mapped[str] = mapped_column(String(36), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    question_id: Mapped[str] = mapped_column(String(100), index=True)
+    concept_id: Mapped[str] = mapped_column(String(100), index=True)
+    response: Mapped[str] = mapped_column(Text)
+    correct: Mapped[bool] = mapped_column(Boolean)
+    time_taken_ms: Mapped[int] = mapped_column(Integer, default=0)
+    confidence_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    difficulty: Mapped[str] = mapped_column(String(30))
+    is_prerequisite: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+    )
+
+
+class MisconceptionPrediction(Base):
+    __tablename__ = "misconception_predictions"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    student_id: Mapped[str] = mapped_column(String(36), index=True)
+    question_id: Mapped[str] = mapped_column(String(100), index=True)
+    response: Mapped[str] = mapped_column(Text)
+    predicted_category: Mapped[str] = mapped_column(String(100))
+    confidence: Mapped[float] = mapped_column(Float)
+    uncertainty_status: Mapped[str] = mapped_column(String(40))
+    evidence_count: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class BugBankEntry(Base):
+    __tablename__ = "bug_bank_entries"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    student_id: Mapped[str] = mapped_column(String(36), index=True)
+    concept_id: Mapped[str] = mapped_column(String(100), index=True)
+    error_tag: Mapped[str] = mapped_column(String(100), index=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="persisting")
+    correct_streak: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class ClassRoom(Base):

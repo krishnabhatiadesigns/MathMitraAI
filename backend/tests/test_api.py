@@ -1,12 +1,36 @@
 from fastapi.testclient import TestClient
 import httpx
 import io
-from PIL import Image, ImageDraw, ImageFont
+from uuid import uuid4
+import cv2
+import numpy as np
 
-from backend.app.main import app
+from backend.app.database import SessionLocal
+from backend.app.models import AssessmentAttempt, MisconceptionPrediction
+import backend.app.main as main_module
+from backend.app.main import app, load_questions, verify_question_answer
 
 
 client = TestClient(app)
+
+
+def create_auth_headers(email: str, role: str = "student") -> dict[str, str]:
+    registration = client.post(
+        "/api/v1/auth/register",
+        json={
+            "name": "Test Account",
+            "email": email,
+            "password": "safe-demo-password",
+            "role": role,
+        },
+    )
+    if registration.status_code == 409:
+        registration = client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "safe-demo-password"},
+        )
+    assert registration.status_code == 200
+    return {"Authorization": f"Bearer {registration.json()['access_token']}"}
 
 
 def test_health_endpoint_reports_service_status() -> None:
@@ -48,13 +72,19 @@ def test_adaptive_assessment_returns_result_and_explanation() -> None:
     started_data = started.json()
     assessment_id = started_data["assessment_id"]
     question = started_data["question"]
+    owner_headers = {
+        "X-Assessment-Owner-Token": started_data["owner_token"]
+    }
 
     answered = client.post(
         "/api/v1/assessments/answer",
+        headers=owner_headers,
         json={
             "assessment_id": assessment_id,
             "question_id": question["id"],
             "response": "1/6",
+            "confidence_before": 4,
+            "time_taken_ms": 12000,
         },
     )
     assert answered.status_code == 200
@@ -65,6 +95,7 @@ def test_adaptive_assessment_returns_result_and_explanation() -> None:
         next_question = answered.json()["question"]
         answered = client.post(
             "/api/v1/assessments/answer",
+            headers=owner_headers,
             json={
                 "assessment_id": assessment_id,
                 "question_id": next_question["id"],
@@ -73,10 +104,55 @@ def test_adaptive_assessment_returns_result_and_explanation() -> None:
         )
         assert answered.status_code == 200
 
-    results = client.get(f"/api/v1/assessments/results/{assessment_id}")
+    results = client.get(
+        f"/api/v1/assessments/results/{assessment_id}",
+        headers=owner_headers,
+    )
     assert results.status_code == 200
     assert results.json()["concept_id"] == "adding-unlike-fractions"
     assert results.json()["total"] >= 2
+
+
+def test_assessment_results_require_owner_capability() -> None:
+    started = client.post(
+        "/api/v1/assessments/start",
+        json={"concept_id": "adding-unlike-fractions"},
+    ).json()
+    response = client.get(
+        f"/api/v1/assessments/results/{started['assessment_id']}"
+    )
+    assert response.status_code == 401
+
+
+def test_diagnostics_and_ocr_require_authentication() -> None:
+    diagnostic = client.post(
+        "/api/v1/diagnostics/predict",
+        json={
+            "educational_level": "middle",
+            "curriculum_profile": "in-ncert-cbse",
+            "topic": "adding-unlike-fractions",
+            "question_id": "frac-004",
+            "expected_answer": "3/4",
+            "student_response": "1/6",
+        },
+    )
+    ocr = client.post(
+        "/api/v1/ocr/scan",
+        files={"file": ("solution.png", b"not-image", "image/png")},
+    )
+    assert diagnostic.status_code == 401
+    assert ocr.status_code == 401
+
+
+def test_production_secret_must_be_configured(monkeypatch) -> None:
+    from backend.app.auth import validate_secret_configuration
+
+    monkeypatch.setenv("MATHMITRA_ENV", "production")
+    monkeypatch.delenv("MATHMITRA_SECRET_KEY", raising=False)
+    import pytest
+
+    with pytest.raises(RuntimeError, match="MATHMITRA_SECRET_KEY"):
+        validate_secret_configuration()
 
 
 def test_registration_login_and_dashboard_history() -> None:
@@ -117,6 +193,7 @@ def test_registration_login_and_dashboard_history() -> None:
     assessment_id = started.json()["assessment_id"]
     answered = client.post(
         "/api/v1/assessments/answer",
+        headers=headers,
         json={
             "assessment_id": assessment_id,
             "question_id": started.json()["question"]["id"],
@@ -128,6 +205,7 @@ def test_registration_login_and_dashboard_history() -> None:
         next_question = answered.json()["question"]
         answered = client.post(
             "/api/v1/assessments/answer",
+            headers=headers,
             json={
                 "assessment_id": assessment_id,
                 "question_id": next_question["id"],
@@ -153,8 +231,10 @@ def test_me_requires_authentication() -> None:
 
 
 def test_misconception_prediction_requires_evidence() -> None:
+    headers = create_auth_headers("prediction-low@example.test")
     response = client.post(
         "/api/v1/diagnostics/predict",
+        headers=headers,
         json={
             "educational_level": "middle",
             "curriculum_profile": "in-ncert-cbse",
@@ -162,17 +242,31 @@ def test_misconception_prediction_requires_evidence() -> None:
             "question_id": "frac-004",
             "expected_answer": "3/4",
             "student_response": "1/6",
-            "evidence_quality": "low",
         },
     )
     assert response.status_code == 200
     assert response.json()["uncertainty_status"] == "insufficient_evidence"
     assert "prerequisite" in response.json()["suggested_next_diagnostic_step"].lower()
+    user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    with SessionLocal() as db:
+        prediction = (
+            db.query(MisconceptionPrediction)
+            .filter(
+                MisconceptionPrediction.student_id == user_id,
+                MisconceptionPrediction.question_id == "frac-004",
+            )
+            .order_by(MisconceptionPrediction.created_at.desc())
+            .first()
+        )
+    assert prediction is not None
+    assert prediction.uncertainty_status == "insufficient_evidence"
 
 
 def test_misconception_prediction_handles_correct_answer() -> None:
+    headers = create_auth_headers("prediction-correct@example.test")
     response = client.post(
         "/api/v1/diagnostics/predict",
+        headers=headers,
         json={
             "educational_level": "middle",
             "curriculum_profile": "in-ncert-cbse",
@@ -180,15 +274,39 @@ def test_misconception_prediction_handles_correct_answer() -> None:
             "question_id": "frac-004",
             "expected_answer": "3/4",
             "student_response": "3/4",
-            "evidence_quality": "high",
         },
     )
     assert response.status_code == 422
 
 
-def test_misconception_model_returns_uncertainty_status() -> None:
+def test_misconception_prediction_uses_engineered_features_and_persists() -> None:
+    headers = create_auth_headers(f"prediction-evidence-{uuid4()}@example.test")
+    user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    with SessionLocal() as db:
+        for question_id, response_value in (
+            ("frac-004", "1/6"),
+            ("frac-005", "1/9"),
+            ("frac-011", "2/6"),
+        ):
+            db.add(
+                AssessmentAttempt(
+                    session_id=f"synthetic-test-{uuid4()}",
+                    user_id=user_id,
+                    question_id=question_id,
+                    concept_id="adding-unlike-fractions",
+                    response=response_value,
+                    correct=False,
+                    time_taken_ms=1000,
+                    confidence_before=4,
+                    error_category="adds_across_both_terms",
+                    difficulty="application",
+                    is_prerequisite=False,
+                )
+            )
+        db.commit()
     response = client.post(
         "/api/v1/diagnostics/predict",
+        headers=headers,
         json={
             "educational_level": "middle",
             "curriculum_profile": "in-ncert-cbse",
@@ -196,15 +314,39 @@ def test_misconception_model_returns_uncertainty_status() -> None:
             "question_id": "frac-004",
             "expected_answer": "3/4",
             "student_response": "1/6",
-            "evidence_quality": "medium",
         },
     )
     assert response.status_code == 200
-    assert response.json()["uncertainty_status"] in (
-        "low_uncertainty",
-        "uncertain",
+    assert response.json()["uncertainty_status"] in ("uncertain", "low_uncertainty")
+    with SessionLocal() as db:
+        prediction = (
+            db.query(MisconceptionPrediction)
+            .filter(
+                MisconceptionPrediction.student_id == user_id,
+                MisconceptionPrediction.question_id == "frac-004",
+            )
+            .first()
+        )
+    assert prediction is not None
+    assert prediction.evidence_count == 3
+
+
+def test_misconception_model_returns_uncertainty_status() -> None:
+    headers = create_auth_headers("prediction-model@example.test")
+    response = client.post(
+        "/api/v1/diagnostics/predict",
+        headers=headers,
+        json={
+            "educational_level": "middle",
+            "curriculum_profile": "in-ncert-cbse",
+            "topic": "adding-unlike-fractions",
+            "question_id": "frac-004",
+            "expected_answer": "3/4",
+            "student_response": "1/6",
+        },
     )
-    assert 0.0 <= response.json()["confidence"] <= 1.0
+    assert response.status_code == 200
+    assert response.json()["uncertainty_status"] == "insufficient_evidence"
 
 
 def test_tutor_uses_reviewed_fallback_when_groq_is_unconfigured(monkeypatch) -> None:
@@ -220,7 +362,180 @@ def test_tutor_uses_reviewed_fallback_when_groq_is_unconfigured(monkeypatch) -> 
     )
     assert response.status_code == 200
     assert response.json()["source"] == "reviewed_fallback"
-    assert "3/4" in response.json()["answer"]
+    assert response.json()["hint_level"] == "nudge"
+    assert not response.json()["solution_steps"]
+    assert "3/4" not in response.json()["answer"]
+
+
+def test_tutor_full_solution_steps_are_symbolically_verified(monkeypatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    response = client.post(
+        "/api/v1/tutor/explain",
+        json={
+            "message": "Help me solve a linear equation",
+            "topic": "linear-equations",
+            "hint_level": "full_solution",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["steps_verified"] is True
+    assert data["solution_steps"] == ["3*x - 6 = 12", "3*x = 18", "x = 6"]
+    assert data["suggested_practice"]
+    assert all("fraction" not in item.lower() for item in data["suggested_practice"])
+
+
+def test_confidence_and_bug_bank_updates_from_attempts() -> None:
+    headers = create_auth_headers(f"bug-bank-{uuid4()}@example.test")
+    started = client.post(
+        "/api/v1/assessments/start",
+        headers=headers,
+        json={"concept_id": "adding-unlike-fractions"},
+    ).json()
+    first = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": started["assessment_id"],
+            "question_id": started["question"]["id"],
+            "response": "1/6",
+            "confidence_before": 5,
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["confidence_pattern"] == "confident_wrong"
+
+    next_question = first.json()["question"]
+    second = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": started["assessment_id"],
+            "question_id": next_question["id"],
+            "response": "1/2",
+            "confidence_before": 1,
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["confidence_pattern"] == "unsure_right"
+
+    bug_bank = client.get("/api/v1/student/bug-bank", headers=headers)
+    assert bug_bank.status_code == 200
+    result = bug_bank.json()
+    assert result["entries"][0]["status"] == "improving"
+    assert result["entries"][0]["count"] == 1
+    assert result["confidence_patterns"]["confident_wrong"] == 1
+    assert result["confidence_patterns"]["unsure_right"] == 1
+
+
+def test_question_chain_has_code_checked_tagged_items() -> None:
+    questions = load_questions()
+    assert 30 <= len(questions) <= 50
+    assert len({question["id"] for question in questions}) == len(questions)
+    for question in questions:
+        assert question["answer"] in question["options"]
+        assert verify_question_answer(question), question["id"]
+        tags = question.get("distractor_tags", {})
+        assert question["answer"] not in tags
+        assert set(question["options"]) - {question["answer"]} <= set(tags)
+
+
+def test_teacher_class_progress_and_remedial_worksheet_are_scoped() -> None:
+    teacher_headers = create_auth_headers(f"teacher-{uuid4()}@example.test", "teacher")
+    student_headers = create_auth_headers(f"student-{uuid4()}@example.test")
+    student_id = client.get("/api/v1/auth/me", headers=student_headers).json()["id"]
+    created_class = client.post(
+        "/api/v1/teacher/classes",
+        headers=teacher_headers,
+        json={"name": "Fraction support group", "grade_or_level": "middle"},
+    )
+    assert created_class.status_code == 200
+    class_id = created_class.json()["id"]
+    enrolled = client.post(
+        f"/api/v1/teacher/classes/{class_id}/students",
+        headers=teacher_headers,
+        json={"student_email": client.get(
+            "/api/v1/auth/me", headers=student_headers
+        ).json()["email"]},
+    )
+    assert enrolled.status_code == 200
+
+    question_map = {question["id"]: question for question in load_questions()}
+    started = client.post(
+        "/api/v1/assessments/start",
+        headers=student_headers,
+        json={"concept_id": "adding-unlike-fractions"},
+    ).json()
+    question = started["question"]
+    while True:
+        answered = client.post(
+            "/api/v1/assessments/answer",
+            headers=student_headers,
+            json={
+                "assessment_id": started["assessment_id"],
+                "question_id": question["id"],
+                "response": question_map[question["id"]]["answer"],
+                "confidence_before": 4,
+            },
+        )
+        assert answered.status_code == 200
+        if answered.json()["complete"]:
+            break
+        question = answered.json()["question"]
+    result = client.get(
+        f"/api/v1/assessments/results/{started['assessment_id']}",
+        headers=student_headers,
+    )
+    assert result.status_code == 200
+
+    progress = client.get(
+        f"/api/v1/teacher/classes/{class_id}/progress",
+        headers=teacher_headers,
+    )
+    assert progress.status_code == 200
+    assert progress.json()["students"][0]["id"] == student_id
+    assert progress.json()["topic_mastery"][0]["concept_id"] == "adding-unlike-fractions"
+
+    worksheet = client.get(
+        f"/api/v1/teacher/classes/{class_id}/remedial-worksheet",
+        headers=teacher_headers,
+    )
+    assert worksheet.status_code == 200
+    assert worksheet.json()["answers_verified"] is True
+    assert worksheet.json()["questions"]
+
+    intervention = client.post(
+        "/api/v1/teacher/interventions",
+        headers=teacher_headers,
+        json={
+            "class_id": class_id,
+            "student_id": student_id,
+            "concept_id": "adding-unlike-fractions",
+            "recommendation": "Use the checked remedial worksheet.",
+        },
+    )
+    assert intervention.status_code == 200
+    outsider_headers = create_auth_headers(f"outsider-{uuid4()}@example.test")
+    outsider_id = client.get(
+        "/api/v1/auth/me", headers=outsider_headers
+    ).json()["id"]
+    outsider_intervention = client.post(
+        "/api/v1/teacher/interventions",
+        headers=teacher_headers,
+        json={
+            "class_id": class_id,
+            "student_id": outsider_id,
+            "concept_id": "adding-unlike-fractions",
+            "recommendation": "Must not target a student outside this class.",
+        },
+    )
+    assert outsider_intervention.status_code == 404
+    teacher_summary = client.get(
+        "/api/v1/teacher/dashboard",
+        headers=teacher_headers,
+    )
+    assert teacher_summary.status_code == 200
+    assert teacher_summary.json()["student_count"] == 1
 
 
 def test_practice_and_learning_path_endpoints() -> None:
@@ -302,39 +617,108 @@ def test_apify_video_search_returns_only_valid_youtube_embeds(
 
 
 def test_ocr_rejects_non_image_upload() -> None:
+    headers = create_auth_headers("ocr-invalid@example.test")
     response = client.post(
-        "/api/v1/ocr/check",
+        "/api/v1/ocr/scan",
+        headers=headers,
         files={"file": ("solution.txt", b"3/4", "text/plain")},
-        data={"question_id": "frac-004"},
     )
     assert response.status_code == 415
 
 
-def test_ocr_extracts_fraction_from_generated_image() -> None:
-    image = Image.new("RGB", (800, 300), "white")
-    drawing = ImageDraw.Draw(image)
-    try:
-        font = ImageFont.truetype("arial.ttf", 140)
-    except OSError:
-        font = ImageFont.load_default()
-    drawing.text((250, 70), "3/4", fill="black", font=font)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
+def test_ocr_scan_returns_per_line_transcription_and_bbox(monkeypatch) -> None:
+    headers = create_auth_headers("ocr-image@example.test")
+    image = np.full((300, 800, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "x+1", (150, 150), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
+    encoded, buffer = cv2.imencode(".png", image)
+    assert encoded
+
+    class FakeOCRProvider:
+        def recognize_line(self, line_image: np.ndarray) -> tuple[str, float]:
+            assert line_image.size > 0
+            return "x+1", 0.91
+
+    monkeypatch.setattr(
+        main_module, "get_ocr_provider", lambda: FakeOCRProvider()
+    )
 
     response = client.post(
-        "/api/v1/ocr/check",
-        files={"file": ("solution.png", buffer.getvalue(), "image/png")},
-        data={"question_id": "frac-004"},
+        "/api/v1/ocr/scan",
+        headers=headers,
+        files={"file": ("solution.png", buffer.tobytes(), "image/png")},
+    )
+    assert response.status_code == 200
+    line = response.json()["lines"][0]
+    assert line["latex"] == "x+1"
+    assert line["confidence"] == 0.91
+    assert line["confirmed"] is False
+    assert line["bbox"]["width"] > 0
+    assert line["bbox"]["height"] > 0
+
+
+def test_step_verification_is_conservative_and_reports_first_invalid() -> None:
+    headers = create_auth_headers("ocr-verify@example.test")
+    response = client.post(
+        "/api/v1/steps/verify",
+        headers=headers,
+        json={
+            "lines": [
+                {
+                    "line_id": "line-1",
+                    "latex": "x+1",
+                    "confidence": 0.9,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 0, "width": 10, "height": 10},
+                },
+                {
+                    "line_id": "line-2",
+                    "latex": "x+1",
+                    "confidence": 0.9,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 10, "width": 10, "height": 10},
+                },
+                {
+                    "line_id": "line-3",
+                    "latex": "x+2",
+                    "confidence": 0.9,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 20, "width": 10, "height": 10},
+                },
+                {
+                    "line_id": "line-4",
+                    "latex": "x+3",
+                    "confidence": 0.99,
+                    "confirmed": False,
+                    "bbox": {"x": 0, "y": 30, "width": 10, "height": 10},
+                },
+                {
+                    "line_id": "line-5",
+                    "latex": "x+4",
+                    "confidence": 0.2,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 40, "width": 10, "height": 10},
+                },
+                {
+                    "line_id": "line-6",
+                    "latex": "\\unknown{x}",
+                    "confidence": 0.9,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 50, "width": 10, "height": 10},
+                },
+            ]
+        },
     )
     assert response.status_code == 200
     data = response.json()
-    assert data["matches_expected"] is True
-    assert data["expected_answer"] == "3/4"
-    assert data["uncertainty_status"] in (
-        "low_uncertainty",
-        "uncertain",
-        "insufficient_evidence",
-    )
+    assert data["first_invalid_line_id"] == "line-3"
+    assert [line["status"] for line in data["lines"]] == [
+        "unverifiable",
+        "valid",
+        "invalid",
+        "unverifiable",
+        "unverifiable",
+        "unverifiable",
+    ]
 
 
 def test_demo_endpoints_are_isolated_and_resettable() -> None:
@@ -510,6 +894,7 @@ def test_teacher_intervention_requires_teacher_role() -> None:
     response = client.post(
         "/api/v1/teacher/interventions",
         json={
+            "class_id": "not-a-class",
             "student_id": registration.json()["user"]["id"],
             "concept_id": "adding-unlike-fractions",
             "recommendation": "Review equivalent fractions.",
