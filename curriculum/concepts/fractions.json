@@ -1,0 +1,31 @@
+{
+  "concepts": [
+    {
+      "id": "fractions-understanding",
+      "name": "Understanding fractions",
+      "description": "Recognise fractions as equal parts of a whole or a collection.",
+      "educational_level": "primary",
+      "difficulty": "foundation",
+      "prerequisites": [],
+      "related_concepts": ["equivalent-fractions"]
+    },
+    {
+      "id": "equivalent-fractions",
+      "name": "Equivalent fractions",
+      "description": "Recognise and create fractions that represent the same value.",
+      "educational_level": "primary",
+      "difficulty": "foundation",
+      "prerequisites": ["fractions-understanding"],
+      "related_concepts": ["adding-unlike-fractions"]
+    },
+    {
+      "id": "adding-unlike-fractions",
+      "name": "Adding fractions with unlike denominators",
+      "description": "Rewrite fractions with common denominators and add them accurately.",
+      "educational_level": "middle",
+      "difficulty": "application",
+      "prerequisites": ["fractions-understanding", "equivalent-fractions"],
+      "related_concepts": []
+    }
+  ]
+}

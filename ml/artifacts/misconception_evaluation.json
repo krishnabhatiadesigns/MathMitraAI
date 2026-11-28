@@ -1,0 +1,168 @@
+{
+  "data_source": "synthetic",
+  "data_limitations": "Small synthetic dataset for prototype demonstration; no real student behaviour, generalisation claim, or educational validity claim.",
+  "split": "25 percent held-out random stratified split",
+  "evaluations": {
+    "decision_tree": {
+      "accuracy": 0.5714285714285714,
+      "macro_precision": 0.48,
+      "macro_recall": 0.5,
+      "macro_f1": 0.44761904761904764,
+      "confusion_matrix": [
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "labels": [
+        "calculation error",
+        "conceptual misunderstanding",
+        "incorrect formula application",
+        "incorrect mathematical operation",
+        "misreading the question",
+        "prerequisite knowledge gap",
+        "procedural misunderstanding"
+      ]
+    },
+    "random_forest": {
+      "accuracy": 0.7142857142857143,
+      "macro_precision": 0.7,
+      "macro_recall": 0.7,
+      "macro_f1": 0.6666666666666666,
+      "confusion_matrix": [
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "labels": [
+        "calculation error",
+        "conceptual misunderstanding",
+        "incorrect formula application",
+        "incorrect mathematical operation",
+        "misreading the question",
+        "prerequisite knowledge gap",
+        "procedural misunderstanding"
+      ]
+    }
+  },
+  "selected_model": "random_forest"
+}

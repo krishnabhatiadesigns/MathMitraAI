@@ -1,0 +1,48 @@
+{
+  "mappings": [
+    {
+      "concept_id": "fractions-understanding",
+      "profiles": {
+        "in-ncert-cbse": ["Primary fractions concept"],
+        "international-cambridge": ["Fractions and proportional reasoning"],
+        "international-ib": ["Number: fractions as representations"],
+        "us-common-core": ["Recognize and represent fractions"]
+      },
+      "review_status": "prototype_mapping",
+      "review_note": "Non-authoritative descriptive mapping; not an official syllabus citation."
+    },
+    {
+      "concept_id": "equivalent-fractions",
+      "profiles": {
+        "in-ncert-cbse": ["Equivalent fractions"],
+        "international-cambridge": ["Equivalent fractions and proportion"],
+        "international-ib": ["Equivalent forms and number equivalence"],
+        "us-common-core": ["Generate equivalent fractions"]
+      },
+      "review_status": "prototype_mapping",
+      "review_note": "Non-authoritative descriptive mapping; not an official syllabus citation."
+    },
+    {
+      "concept_id": "adding-unlike-fractions",
+      "profiles": {
+        "in-ncert-cbse": ["Addition of unlike fractions"],
+        "international-cambridge": ["Operations with fractions"],
+        "international-ib": ["Operations involving rational numbers"],
+        "us-common-core": ["Add fractions with unlike denominators"]
+      },
+      "review_status": "prototype_mapping",
+      "review_note": "Non-authoritative descriptive mapping; not an official syllabus citation."
+    },
+    {
+      "concept_id": "linear-equations",
+      "profiles": {
+        "in-ncert-cbse": ["Linear equations in one variable"],
+        "international-cambridge": ["Linear equations and algebraic manipulation"],
+        "international-ib": ["Algebra: linear relationships and equations"],
+        "us-common-core": ["Solve linear equations"]
+      },
+      "review_status": "prototype_mapping",
+      "review_note": "Non-authoritative descriptive mapping; not an official syllabus citation."
+    }
+  ]
+}

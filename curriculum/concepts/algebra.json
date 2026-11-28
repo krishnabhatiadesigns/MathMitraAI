@@ -1,0 +1,31 @@
+{
+  "concepts": [
+    {
+      "id": "algebraic-expressions",
+      "name": "Algebraic expressions",
+      "description": "Represent unknown quantities and operations using algebraic symbols.",
+      "educational_level": "middle",
+      "difficulty": "foundation",
+      "prerequisites": [],
+      "related_concepts": ["linear-equations"]
+    },
+    {
+      "id": "one-step-linear-equations",
+      "name": "Solving one-step linear equations",
+      "description": "Use inverse operations to find the value of an unknown.",
+      "educational_level": "middle",
+      "difficulty": "application",
+      "prerequisites": ["algebraic-expressions"],
+      "related_concepts": ["linear-equations"]
+    },
+    {
+      "id": "linear-equations",
+      "name": "Solving linear equations",
+      "description": "Use equivalent transformations to solve linear equations.",
+      "educational_level": "secondary",
+      "difficulty": "application",
+      "prerequisites": ["algebraic-expressions", "one-step-linear-equations"],
+      "related_concepts": []
+    }
+  ]
+}

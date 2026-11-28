@@ -1,0 +1,29 @@
+educational_level,curriculum_profile,topic,question_id,expected_answer,student_response,error_category,misconception_label,evidence_quality
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,1/6,procedural misunderstanding,does_not_rewrite_to_common_denominator,low
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,2/6,calculation error,adds_numerators_and_denominators,low
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,2/4,prerequisite knowledge gap,equivalent_fraction_gap,low
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,1/9,incorrect mathematical operation,adds_across_both_terms,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,2/9,incorrect formula application,does_not_find_common_denominator,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,1/3,conceptual misunderstanding,does_not_rewrite_first_fraction,medium
+primary,in-ncert-cbse,equivalent-fractions,frac-002,2/4,1/4,prerequisite knowledge gap,fraction_size_confusion,low
+primary,in-ncert-cbse,equivalent-fractions,frac-002,2/4,3/4,misreading the question,does_not_compare_to_whole,low
+primary,in-ncert-cbse,equivalent-fractions,frac-002,2/4,2/3,incorrect formula application,does_not_scale_both_terms,medium
+primary,in-ncert-cbse,equivalent-fractions,frac-003,6,5,calculation error,changes_only_denominator,medium
+primary,in-ncert-cbse,equivalent-fractions,frac-003,6,7,calculation error,incorrect_multiplication,low
+primary,in-ncert-cbse,equivalent-fractions,frac-003,6,8,incorrect formula application,does_not_scale_numerator,low
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,1/4,procedural misunderstanding,adds_before_common_denominator,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,3/6,calculation error,incorrect_common_denominator,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,2/6,prerequisite knowledge gap,not_simplifying_fraction,medium
+primary,in-ncert-cbse,equivalent-fractions,frac-002,2/4,3/4,misreading the question,does_not_compare_to_whole,low
+primary,in-ncert-cbse,equivalent-fractions,frac-003,6,5,misreading the question,misreads_missing_numerator,low
+primary,in-ncert-cbse,equivalent-fractions,frac-002,2/4,2/8,incorrect formula application,does_not_scale_both_terms,medium
+primary,in-ncert-cbse,equivalent-fractions,frac-002,2/4,3/6,incorrect formula application,does_not_scale_both_terms,medium
+primary,in-ncert-cbse,equivalent-fractions,frac-003,6,5,calculation error,changes_only_denominator,high
+primary,in-ncert-cbse,equivalent-fractions,frac-003,6,7,calculation error,incorrect_multiplication,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,1/6,procedural misunderstanding,does_not_rewrite_to_common_denominator,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,2/6,procedural misunderstanding,adds_numerators_and_denominators,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,1/9,incorrect mathematical operation,adds_across_both_terms,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,2/9,incorrect formula application,does_not_find_common_denominator,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,1/3,conceptual misunderstanding,does_not_rewrite_first_fraction,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-004,3/4,2/4,prerequisite knowledge gap,equivalent_fraction_gap,medium
+middle,in-ncert-cbse,adding-unlike-fractions,frac-005,1/2,2/6,prerequisite knowledge gap,not_simplifying_fraction,medium

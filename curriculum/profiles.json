@@ -1,0 +1,40 @@
+{
+  "profiles": [
+    {
+      "id": "in-ncert-cbse",
+      "name": "India - NCERT/CBSE aligned",
+      "region": "India",
+      "status": "prototype",
+      "version": "0.1.0",
+      "content_review": "Initial profile metadata only; syllabus mappings require academic-year review.",
+      "levels": ["primary", "middle", "secondary", "senior_secondary"]
+    },
+    {
+      "id": "international-cambridge",
+      "name": "Cambridge pathways",
+      "region": "International",
+      "status": "planned",
+      "version": "0.1.0",
+      "content_review": "Profile placeholder; no syllabus mappings included.",
+      "levels": ["configurable"]
+    },
+    {
+      "id": "international-ib",
+      "name": "International Baccalaureate",
+      "region": "International",
+      "status": "planned",
+      "version": "0.1.0",
+      "content_review": "Profile placeholder; no syllabus mappings included.",
+      "levels": ["configurable"]
+    },
+    {
+      "id": "us-common-core",
+      "name": "US Common Core aligned",
+      "region": "United States",
+      "status": "planned",
+      "version": "0.1.0",
+      "content_review": "Profile placeholder; no syllabus mappings included.",
+      "levels": ["configurable"]
+    }
+  ]
+}
