@@ -1,0 +1,9 @@
+{
+  "dataset": "GSM8K",
+  "purpose": "Evaluate multi-step reasoning content; not misconception labelling.",
+  "rows": 500,
+  "rows_with_final_answer": 500,
+  "model_answered": 0,
+  "model_exact_match": null,
+  "status": "data_ingested_model_not_trained_or_evaluated"
+}

@@ -2,7 +2,7 @@
 
 ## Actual automated results
 
-The current suite contains 36 passing tests for health, assessment, authentication,
+The current suite contains 38 passing tests for health, assessment, authentication,
 persistence, role authorization, misconception diagnostics, tutor fallback,
 practice, learning paths, demo data, video honesty, algebra content, class
 management, international mappings, teacher intervention protection,

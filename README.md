@@ -51,6 +51,13 @@ the generated-image OCR test uses a mocked provider and is not an accuracy
 claim. Question answer keys have programmatic checks, but the question bank is
 explicitly marked pending educator review.
 
+Dataset integration is reproducible through `ml/dataset_ingestion.py`.
+Local GSM8K, CROHME23, MathWriting and DrawEduMath manifests are indexed for
+reasoning or OCR evidence, while the downloaded nanote text set is expression
+data only. DrawEduMath model predictions and external answers are not teacher
+misconception labels. CoLearn and MAP require external authorization and remain
+unavailable until credentials/access are provided.
+
 ## Run locally
 
 ### Backend
