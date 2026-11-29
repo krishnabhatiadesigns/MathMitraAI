@@ -38,6 +38,8 @@ from .models import (
     MisconceptionPrediction,
     StudentClass,
     TeacherIntervention,
+    TutorSession,
+    SolutionAnalysis,
     User,
     VideoRecommendationCache,
 )
@@ -199,6 +201,7 @@ class TutorResponse(BaseModel):
     hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"]
     solution_steps: list[str]
     steps_verified: bool
+    session_id: str | None = None
 
 
 class BugBankItem(BaseModel):
@@ -350,6 +353,34 @@ class StepVerifyResponse(BaseModel):
     lines: list[VerifiedStepResponse]
     first_invalid_line_id: str | None
     notice: str
+
+
+class SolutionAnalysisRequest(BaseModel):
+    topic: str = "adding-unlike-fractions"
+    lines: list[OCRLineResponse]
+
+
+class SolutionAnalysisResponse(BaseModel):
+    analysis_id: str
+    first_invalid_line_id: str | None
+    status: Literal["valid", "invalid", "unverifiable"]
+    explanation: str
+    hypotheses: list[str]
+    next_hint: str
+
+
+class SolutionChallengeRequest(BaseModel):
+    analysis_id: str
+    challenge: str = Field(min_length=3, max_length=500)
+
+
+class TutorSessionRequest(BaseModel):
+    topic: str = "adding-unlike-fractions"
+    message: str
+    student_response: str | None = None
+    misconception: str | None = None
+    hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"] = "nudge"
+    session_id: str | None = None
 
 
 @asynccontextmanager
@@ -777,6 +808,76 @@ def tutor_explain(
     )
 
 
+@app.post("/api/v1/tutor/session", response_model=TutorResponse)
+def tutor_session_turn(
+    request: TutorSessionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TutorResponse:
+    session = None
+    if request.session_id:
+        session = (
+            db.query(TutorSession)
+            .filter(
+                TutorSession.id == request.session_id,
+                TutorSession.student_id == current_user.id,
+            )
+            .first()
+        )
+    if session is None:
+        session = TutorSession(
+            student_id=current_user.id,
+            topic=request.topic,
+            history="[]",
+        )
+        db.add(session)
+        db.flush()
+
+    history = json.loads(session.history)
+    if not isinstance(history, list):
+        history = []
+    history.append(
+        {
+            "role": "student",
+            "message": request.message,
+            "student_response": request.student_response,
+            "misconception": request.misconception,
+            "hint_level": request.hint_level,
+        }
+    )
+
+    if request.student_response:
+        session.struggle_count += 1
+    if request.misconception:
+        session.unresolved_misconception = request.misconception
+
+    response = tutor_explain(
+        TutorRequest(
+            message=request.message,
+            educational_level=current_user.educational_level,
+            curriculum_profile=current_user.curriculum_profile_id,
+            topic=request.topic,
+            student_response=request.student_response,
+            hint_level=request.hint_level,
+        ),
+        current_user=current_user,
+    )
+    history.append(
+        {
+            "role": "tutor",
+            "answer": response.answer,
+            "source": response.source,
+            "hint_level": response.hint_level,
+        }
+    )
+    session.history = json.dumps(history[-20:])
+    session.topic = request.topic
+    db.commit()
+    db.refresh(session)
+    response.session_id = session.id
+    return response
+
+
 @app.post("/api/v1/practice/generate", response_model=PracticeResponse)
 def generate_practice(request: PracticeRequest) -> PracticeResponse:
     questions = [
@@ -1003,25 +1104,57 @@ def recommend_videos(
 def recommend_learning_path(
     concept_id: str,
     current_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
 ) -> dict:
     concepts = {concept["id"]: concept for concept in load_concepts()}
     if concept_id not in concepts:
         raise HTTPException(status_code=404, detail="Unknown concept.")
     target = concepts[concept_id]
-    steps = [
-        {
-            "concept_id": prerequisite_id,
-            "concept": concepts[prerequisite_id]["name"],
-            "action": "review",
-        }
-        for prerequisite_id in target["prerequisites"]
-        if prerequisite_id in concepts
-    ]
+    masteries = {}
+    if current_user:
+        for record in (
+            db.query(MasteryRecord)
+            .filter(MasteryRecord.student_id == current_user.id)
+            .all()
+        ):
+            foundation = record.foundation_score
+            application = record.application_score
+            advanced = record.advanced_score
+            masteries[record.concept_id] = round(
+                (foundation + application + advanced) / 3
+            )
+
+    unresolved_prerequisites: list[str] = []
+    steps = []
+    for prerequisite_id in target["prerequisites"]:
+        if prerequisite_id not in concepts:
+            continue
+        mastery = masteries.get(prerequisite_id)
+        unresolved = mastery is None or mastery < 70
+        if unresolved:
+            unresolved_prerequisites.append(prerequisite_id)
+        steps.append(
+            {
+                "concept_id": prerequisite_id,
+                "concept": concepts[prerequisite_id]["name"],
+                "action": "review" if unresolved else "revisit_optional",
+                "mastery": mastery,
+            }
+        )
+    target_mastery = masteries.get(target["id"])
+    if target_mastery is not None and target_mastery < 45:
+        recommended_difficulty = "foundation"
+    elif target_mastery is not None and target_mastery < 75:
+        recommended_difficulty = "application"
+    else:
+        recommended_difficulty = "advanced"
     steps.append(
         {
             "concept_id": target["id"],
             "concept": target["name"],
             "action": "learn_and_practice",
+            "mastery": target_mastery,
+            "locked": bool(unresolved_prerequisites),
         }
     )
     return {
@@ -1029,9 +1162,12 @@ def recommend_learning_path(
             current_user.educational_level if current_user else "middle"
         ),
         "steps": steps,
+        "recommended_difficulty": recommended_difficulty,
+        "unresolved_prerequisites": unresolved_prerequisites,
+        "mastery_source": "assessment evidence" if current_user else "not authenticated",
         "notice": (
-            "This recommendation is prerequisite-aware, not a claim of confirmed "
-            "student mastery."
+            "This recommendation uses recorded concept evidence when available "
+            "and is not a claim of confirmed mastery."
         ),
     }
 
@@ -1486,6 +1622,160 @@ def verify_solution_steps(
             "steps are marked unverifiable, not incorrect."
         ),
     )
+
+
+@app.post("/api/v1/ocr/scan-batch")
+async def scan_uploaded_solution_batch(
+    files: list[UploadFile] = File(...),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    if len(files) > 10:
+        raise HTTPException(status_code=422, detail="Upload at most 10 solution pages.")
+
+    all_lines: list[OCRLineResponse] = []
+    providers: set[str] = set()
+    allowed_types = {"image/jpeg", "image/png", "image/webp"}
+    try:
+        provider = get_ocr_provider()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    for page_index, file in enumerate(files, start=1):
+        if file.content_type not in allowed_types:
+            raise HTTPException(
+                status_code=415,
+                detail=f"Page {page_index} must be a JPEG, PNG or WebP image.",
+            )
+        image_bytes = await file.read()
+        if not image_bytes:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Page {page_index} is empty.",
+            )
+        if len(image_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Page {page_index} exceeds 10 MB.",
+            )
+        try:
+            lines = scan_lines(image_bytes, provider)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"OCR could not process page {page_index}.",
+            ) from exc
+        for line in lines:
+            all_lines.append(
+                OCRLineResponse(
+                    line_id=f"p{page_index}-{line.line_id}",
+                    latex=line.latex,
+                    confidence=line.confidence,
+                    bbox={
+                        **line.bbox,
+                        "page": page_index,
+                    },
+                    confirmed=False,
+                )
+            )
+        providers.add(provider.__class__.__name__)
+
+    return {
+        "pages": len(files),
+        "lines": [line.model_dump() for line in all_lines],
+        "provider": sorted(providers)[0] if providers else "none",
+        "notice": (
+            "All pages are processed in memory and not retained. "
+            "Confirm or edit each transcription before verification."
+        ),
+    }
+
+
+@app.post("/api/v1/solutions/analyze", response_model=SolutionAnalysisResponse)
+def analyze_confirmed_solution(
+    request: SolutionAnalysisRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SolutionAnalysisResponse:
+    if len(request.lines) > 40:
+        raise HTTPException(status_code=422, detail="Analyze at most 40 steps.")
+    from .ocr.verification import verify_steps
+
+    line_results, first_invalid = verify_steps(
+        [line.model_dump() for line in request.lines]
+    )
+    statuses = [line.status for line in line_results]
+    if "invalid" in statuses:
+        status = "invalid"
+        invalid = next(line for line in line_results if line.status == "invalid")
+        hypotheses = invalid.error_hypotheses
+        explanation = (
+            f"The first likely issue is line {invalid.line_id}: "
+            f"{invalid.message} The next step should be questioned rather than "
+            "declared correct."
+        )
+        next_hint = (
+            "Compare the operation used in this line with the operation in the "
+            "previous line. What quantity changed differently from the prior step?"
+        )
+    elif statuses and all(item == "valid" for item in statuses):
+        status = "valid"
+        hypotheses = []
+        explanation = "The confirmed steps are symbolically consistent."
+        next_hint = "Can you explain in words why each transformation preserved the equation?"
+    else:
+        status = "unverifiable"
+        hypotheses = []
+        explanation = (
+            "The work is not sufficient for a confident diagnosis. "
+            "Confirm the transcription and low-confidence lines first."
+        )
+        next_hint = "Which original line or symbol needs to be corrected or confirmed?"
+
+    entry = SolutionAnalysis(
+        student_id=current_user.id,
+        topic=request.topic,
+        first_invalid_line_id=first_invalid,
+        status=status,
+        hypotheses=json.dumps(hypotheses),
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return SolutionAnalysisResponse(
+        analysis_id=entry.id,
+        first_invalid_line_id=first_invalid,
+        status=status,
+        explanation=explanation,
+        hypotheses=hypotheses,
+        next_hint=next_hint,
+    )
+
+
+@app.post("/api/v1/solutions/challenge")
+def challenge_solution_analysis(
+    request: SolutionChallengeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    entry = (
+        db.query(SolutionAnalysis)
+        .filter(
+            SolutionAnalysis.id == request.analysis_id,
+            SolutionAnalysis.student_id == current_user.id,
+        )
+        .first()
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Solution analysis not found.")
+    entry.challenged = True
+    db.commit()
+    return {
+        "recorded": True,
+        "notice": (
+            "Your challenge was recorded. The diagnosis remains unconfirmed until "
+            "you and a teacher review the transcription."
+        ),
+    }
 
 
 @app.get("/api/v1/curriculum/concepts", response_model=ConceptsResponse)

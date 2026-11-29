@@ -103,6 +103,8 @@ def _safe_sympy_expression(source: str) -> sp.Expr:
 
 def parse_latex_math(latex: str) -> sp.Expr:
     normalized = latex_to_python(latex).strip()
+    normalized = re.sub(r"(?<=\d)(?=[A-Za-z(])", "*", normalized)
+    normalized = re.sub(r"(?<=[A-Za-z)])(?=\d|\()", "*", normalized)
     if normalized.count("=") > 1:
         raise ValueError("Only one equality per step is supported.")
     if "=" in normalized:

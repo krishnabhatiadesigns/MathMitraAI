@@ -43,6 +43,9 @@ export default function LearningPage() {
   const [feedback, setFeedback] = useState("");
   const [result, setResult] = useState<AssessmentResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adaptiveDifficulty, setAdaptiveDifficulty] = useState<
+    "foundation" | "application" | "advanced"
+  >("foundation");
 
   useEffect(() => {
     let active = true;
@@ -72,8 +75,14 @@ export default function LearningPage() {
         { headers: authHeaders() },
       );
       if (!response.ok) throw new Error("Unable to load this learning path.");
-      const data = (await response.json()) as { steps: PathStep[] };
+      const data = (await response.json()) as {
+        steps: PathStep[];
+        recommended_difficulty?: "foundation" | "application" | "advanced";
+      };
       setPath(data.steps);
+      if (data.recommended_difficulty) {
+        setAdaptiveDifficulty(data.recommended_difficulty);
+      }
       setFeedback("");
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "Path unavailable.");
@@ -88,7 +97,7 @@ export default function LearningPage() {
       const response = await fetch("/api/v1/practice/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ concept_id: conceptId, difficulty: "foundation" }),
+        body: JSON.stringify({ concept_id: conceptId, difficulty: adaptiveDifficulty }),
       });
       if (!response.ok) throw new Error("No practice set is available for this topic.");
       const data = (await response.json()) as { questions: Question[] };

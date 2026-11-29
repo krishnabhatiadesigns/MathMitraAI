@@ -212,6 +212,52 @@ class TeacherIntervention(Base):
     )
 
 
+class TutorSession(Base):
+    __tablename__ = "tutor_sessions"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    student_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    topic: Mapped[str] = mapped_column(String(100), index=True)
+    history: Mapped[str] = mapped_column(Text, default="[]")
+    unresolved_misconception: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    struggle_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+    )
+
+
+class SolutionAnalysis(Base):
+    __tablename__ = "solution_analyses"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    student_id: Mapped[str] = mapped_column(String(36), index=True)
+    topic: Mapped[str] = mapped_column(String(100), index=True)
+    first_invalid_line_id: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(String(30), default="unverifiable")
+    hypotheses: Mapped[str] = mapped_column(Text, default="[]")
+    challenged: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+    )
+
+
 class VideoRecommendationCache(Base):
     __tablename__ = "video_recommendation_cache"
 

@@ -196,6 +196,7 @@ export default function HomePage() {
   );
   const [videoLoading, setVideoLoading] = useState(false);
   const [ocrFile, setOcrFile] = useState<File | null>(null);
+  const [ocrFiles, setOcrFiles] = useState<File[]>([]);
   const [ocrLines, setOcrLines] = useState<OCRLine[]>([]);
   const [verifiedLines, setVerifiedLines] = useState<VerifiedLine[]>([]);
   const [ocrNotice, setOcrNotice] = useState("");
@@ -552,7 +553,7 @@ export default function HomePage() {
       setOcrNotice("Sign in before uploading a solution image.");
       return;
     }
-    if (!ocrFile) {
+    if (ocrFiles.length === 0 && !ocrFile) {
       setOcrNotice("Choose a clear photo or screenshot before scanning.");
       return;
     }
@@ -560,8 +561,16 @@ export default function HomePage() {
     setVerifiedLines([]);
     try {
       const formData = new FormData();
-      formData.append("file", ocrFile);
-      const response = await fetch("/api/v1/ocr/scan", {
+      const selectedFiles = ocrFiles.length > 0 ? ocrFiles : [ocrFile].filter((file): file is File => Boolean(file));
+      selectedFiles.forEach((file) => formData.append("files", file));
+      const endpoint = selectedFiles.length > 1
+        ? "/api/v1/ocr/scan-batch"
+        : "/api/v1/ocr/scan";
+      if (selectedFiles.length === 1) {
+        formData.delete("files");
+        formData.append("file", selectedFiles[0]);
+      }
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${authToken}` },
         body: formData,
@@ -612,7 +621,27 @@ export default function HomePage() {
         notice: string;
       };
       setVerifiedLines(data.lines);
-      setOcrNotice(data.notice);
+      const analysisResponse = await fetch("/api/v1/solutions/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          topic: "adding-unlike-fractions",
+          lines: ocrLines,
+        }),
+      });
+      if (analysisResponse.ok) {
+        const analysis = (await analysisResponse.json()) as {
+          status: "valid" | "invalid" | "unverifiable";
+          explanation: string;
+          next_hint: string;
+        };
+        setOcrNotice(`${data.notice} ${analysis.explanation} ${analysis.next_hint}`);
+      } else {
+        setOcrNotice(data.notice);
+      }
     } catch (error) {
       setOcrNotice(
         error instanceof Error
@@ -1006,11 +1035,14 @@ export default function HomePage() {
               id="solution-image"
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              onChange={(event) =>
-                setOcrFile(event.target.files?.[0] ?? null)
-              }
+              multiple
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                setOcrFiles(files);
+                setOcrFile(files[0] ?? null);
+              }}
             />
-            <p>JPEG, PNG or WebP · maximum 10 MB</p>
+            <p>JPEG, PNG or WebP · up to 10 pages · maximum 10 MB per image</p>
             <button
               className="primary-link tutor-button"
               type="button"

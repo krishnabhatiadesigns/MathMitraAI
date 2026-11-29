@@ -902,3 +902,85 @@ def test_teacher_intervention_requires_teacher_role() -> None:
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 403
+
+
+def test_adaptive_learning_path_reports_prerequisites_and_difficulty() -> None:
+    headers = create_auth_headers(f"adaptive-{uuid4()}@example.test")
+    response = client.get(
+        "/api/v1/learning-path/recommend",
+        params={"concept_id": "adding-unlike-fractions"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["recommended_difficulty"] in {
+        "foundation",
+        "application",
+        "advanced",
+    }
+    assert data["mastery_source"] == "assessment evidence"
+    assert any(step["concept_id"] == "equivalent-fractions" for step in data["steps"])
+
+
+def test_persistent_tutor_session_returns_checked_hint() -> None:
+    headers = create_auth_headers(f"tutor-{uuid4()}@example.test")
+    response = client.post(
+        "/api/v1/tutor/session",
+        headers=headers,
+        json={
+            "topic": "linear-equations",
+            "message": "Help me solve a linear equation",
+            "student_response": "I subtracted the wrong side",
+            "misconception": "possible_wrong_operation",
+            "hint_level": "nudge",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["session_id"]
+    assert data["hint_level"] == "nudge"
+
+    continued = client.post(
+        "/api/v1/tutor/session",
+        headers=headers,
+        json={
+            "topic": "linear-equations",
+            "message": "Continue the hint",
+            "session_id": data["session_id"],
+            "hint_level": "concept_hint",
+        },
+    )
+    assert continued.status_code == 200
+    assert continued.json()["session_id"] == data["session_id"]
+
+
+def test_solution_analysis_returns_conservative_invalid_diagnosis() -> None:
+    headers = create_auth_headers(f"solution-{uuid4()}@example.test")
+    response = client.post(
+        "/api/v1/solutions/analyze",
+        headers=headers,
+        json={
+            "topic": "linear-equations",
+            "lines": [
+                {
+                    "line_id": "line-1",
+                    "latex": "2x+3=11",
+                    "confidence": 0.95,
+                    "bbox": {"x": 0, "y": 0, "width": 100, "height": 20},
+                    "confirmed": True,
+                },
+                {
+                    "line_id": "line-2",
+                    "latex": "2x=14",
+                    "confidence": 0.95,
+                    "bbox": {"x": 0, "y": 20, "width": 100, "height": 20},
+                    "confirmed": True,
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "invalid"
+    assert data["first_invalid_line_id"] == "line-2"
+    assert data["hypotheses"]
