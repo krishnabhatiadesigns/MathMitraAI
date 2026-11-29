@@ -25,6 +25,21 @@ type AssessmentResult = {
   prerequisites_to_review: { name: string }[];
 };
 
+type GraphNode = {
+  id: string;
+  name: string;
+  educational_level: string;
+  difficulty: string;
+  prerequisites: string[];
+};
+type RevisionExercise = {
+  id: string;
+  concept_id: string;
+  prompt: string;
+  difficulty: string;
+  error_tag: string;
+};
+
 const authHeaders = (): Record<string, string> => {
   const token = localStorage.getItem("mathmitra_token");
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -46,6 +61,9 @@ export default function LearningPage() {
   const [adaptiveDifficulty, setAdaptiveDifficulty] = useState<
     "foundation" | "application" | "advanced"
   >("foundation");
+  const [graphNodes, setGraphNodes] = useState<GraphNode[]>([]);
+  const [revisionExercises, setRevisionExercises] = useState<RevisionExercise[]>([]);
+  const [fractionParts, setFractionParts] = useState(2);
 
   useEffect(() => {
     let active = true;
@@ -65,6 +83,21 @@ export default function LearningPage() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/v1/curriculum/graph")
+      .then((response) => response.json())
+      .then((data: { nodes: GraphNode[] }) => setGraphNodes(data.nodes))
+      .catch(() => setGraphNodes([]));
+    if (authHeaders().Authorization) {
+      fetch("/api/v1/student/revision-plan", { headers: authHeaders() })
+        .then((response) => response.ok ? response.json() : { entries: [] })
+        .then((data: { entries: RevisionExercise[] }) =>
+          setRevisionExercises(data.entries),
+        )
+        .catch(() => setRevisionExercises([]));
+    }
   }, []);
 
   async function loadLearningPath() {
@@ -191,7 +224,7 @@ export default function LearningPage() {
   }
 
   return (
-    <main className="workspace-page">
+    <main className="workspace-page" id="main-content">
       <header className="workspace-header">
         <Link to="/" className="brand">MathMitra</Link>
         <nav>
@@ -292,6 +325,71 @@ export default function LearningPage() {
             )}
           </section>
         )}
+        {graphNodes.length > 0 && (
+          <section className="concept-map" aria-labelledby="concept-map-title">
+            <h2 id="concept-map-title">Concept dependency map</h2>
+            <div className="concept-map-grid">
+              {graphNodes.map((node) => (
+                <article
+                  key={node.id}
+                  className={node.id === conceptId ? "concept-node concept-node-active" : "concept-node"}
+                >
+                  <strong>{node.name}</strong>
+                  <span>{node.difficulty}</span>
+                  {node.prerequisites.length > 0 && (
+                    <small>
+                      Requires: {node.prerequisites
+                        .map((id) => graphNodes.find((item) => item.id === id)?.name ?? id)
+                        .join(", ")}
+                    </small>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+        {revisionExercises.length > 0 && (
+          <section className="revision-panel" aria-labelledby="revision-title">
+            <h2 id="revision-title">Targeted revision from your Bug Bank</h2>
+            {revisionExercises.map((exercise) => (
+              <article key={exercise.id}>
+                <strong>{exercise.prompt}</strong>
+                <p>{exercise.difficulty} · recurring pattern: {exercise.error_tag.replace(/_/g, " ")}</p>
+              </article>
+            ))}
+          </section>
+        )}
+        <section className="visual-math-panel" aria-labelledby="fraction-visual-title">
+          <h2 id="fraction-visual-title">Interactive fraction bar</h2>
+          <label htmlFor="fraction-parts">
+            Parts: {fractionParts}
+            <input
+              id="fraction-parts"
+              type="range"
+              min="2"
+              max="12"
+              value={fractionParts}
+              onChange={(event) => setFractionParts(Number(event.target.value))}
+            />
+          </label>
+          <div
+            className="interactive-fraction-bar"
+            style={{ gridTemplateColumns: `repeat(${fractionParts}, 1fr)` }}
+            aria-label={`${fractionParts - 1} of ${fractionParts} highlighted`}
+          >
+            {Array.from({ length: fractionParts }, (_, index) => (
+              <span key={index} className={index < fractionParts - 1 ? "fraction-filled" : ""} />
+            ))}
+          </div>
+          <p>{fractionParts - 1}/{fractionParts} highlighted</p>
+          <div className="interactive-number-line" aria-label={`Number line marked at 0, ${fractionParts - 1}/${fractionParts}, and 1`}>
+            <span>0</span>
+            <span className="number-line-mark" style={{ left: `${((fractionParts - 1) / fractionParts) * 100}%` }}>
+              {fractionParts - 1}/{fractionParts}
+            </span>
+            <span>1</span>
+          </div>
+        </section>
       </section>
     </main>
   );

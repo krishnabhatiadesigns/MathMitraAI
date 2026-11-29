@@ -984,3 +984,68 @@ def test_solution_analysis_returns_conservative_invalid_diagnosis() -> None:
     assert data["status"] == "invalid"
     assert data["first_invalid_line_id"] == "line-2"
     assert data["hypotheses"]
+
+
+def test_concept_graph_and_revision_plan_are_available() -> None:
+    headers = create_auth_headers(f"graph-{uuid4()}@example.test")
+    graph = client.get("/api/v1/curriculum/graph")
+    assert graph.status_code == 200
+    assert graph.json()["nodes"]
+    assert graph.json()["edges"]
+
+    revision = client.get(
+        "/api/v1/student/revision-plan",
+        headers=headers,
+    )
+    assert revision.status_code == 200
+    assert isinstance(revision.json()["entries"], list)
+
+
+def test_teacher_intervention_status_and_student_detail_are_scoped() -> None:
+    teacher_headers = create_auth_headers(f"teacher-{uuid4()}@example.test", "teacher")
+    student_headers = create_auth_headers(f"student-{uuid4()}@example.test")
+    student_id = client.get("/api/v1/auth/me", headers=student_headers).json()["id"]
+    created = client.post(
+        "/api/v1/teacher/classes",
+        headers=teacher_headers,
+        json={"name": "Revision class", "grade_or_level": "middle"},
+    )
+    class_id = created.json()["id"]
+    student_email = client.get("/api/v1/auth/me", headers=student_headers).json()["email"]
+    assert client.post(
+        f"/api/v1/teacher/classes/{class_id}/students",
+        headers=teacher_headers,
+        json={"student_email": student_email},
+    ).status_code == 200
+
+    intervention = client.post(
+        "/api/v1/teacher/interventions",
+        headers=teacher_headers,
+        json={
+            "class_id": class_id,
+            "student_id": student_id,
+            "concept_id": "equivalent-fractions",
+            "recommendation": "Review equivalent fractions.",
+        },
+    )
+    assert intervention.status_code == 200
+    intervention_id = intervention.json()["id"]
+
+    updated = client.patch(
+        f"/api/v1/teacher/interventions/{intervention_id}",
+        headers=teacher_headers,
+        json={"status": "in_progress"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "in_progress"
+
+    listed = client.get("/api/v1/teacher/interventions", headers=teacher_headers)
+    assert listed.status_code == 200
+    assert any(item["id"] == intervention_id for item in listed.json())
+
+    detail = client.get(
+        f"/api/v1/teacher/classes/{class_id}/students/{student_id}",
+        headers=teacher_headers,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["student"]["id"] == student_id

@@ -2,7 +2,7 @@
 
 ## Actual automated results
 
-The current suite contains 34 passing tests for health, assessment, authentication,
+The current suite contains 36 passing tests for health, assessment, authentication,
 persistence, role authorization, misconception diagnostics, tutor fallback,
 practice, learning paths, demo data, video honesty, algebra content, class
 management, international mappings, teacher intervention protection,
@@ -40,6 +40,12 @@ The frontend is validated with:
 ```powers
 cd frontend
 npm run build
+```
+Component-level frontend validation is also available:
+
+```powershell
+cd frontend
+npm test
 ```
 
 ## Synthetic ML evaluation

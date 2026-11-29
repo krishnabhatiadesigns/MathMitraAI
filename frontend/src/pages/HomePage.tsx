@@ -201,6 +201,11 @@ export default function HomePage() {
   const [verifiedLines, setVerifiedLines] = useState<VerifiedLine[]>([]);
   const [ocrNotice, setOcrNotice] = useState("");
   const [ocrLoading, setOcrLoading] = useState(false);
+  const [solutionAnalysisId, setSolutionAnalysisId] = useState("");
+  const [solutionChallenge, setSolutionChallenge] = useState("");
+  const [ocrRotation, setOcrRotation] = useState(0);
+  const [ocrBrightness, setOcrBrightness] = useState(100);
+  const [ocrCrop, setOcrCrop] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -548,6 +553,56 @@ export default function HomePage() {
     }
   }
 
+  async function prepareOcrImage(file: File): Promise<File> {
+    const bitmap = await createImageBitmap(file);
+    const normalizedRotation = ((ocrRotation % 360) + 360) % 360;
+    const swap = normalizedRotation === 90 || normalizedRotation === 270;
+    const canvas = document.createElement("canvas");
+    canvas.width = swap ? bitmap.height : bitmap.width;
+    canvas.height = swap ? bitmap.width : bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return file;
+    }
+    context.translate(canvas.width / 2, canvas.height / 2);
+    context.rotate((normalizedRotation * Math.PI) / 180);
+    context.filter = `brightness(${ocrBrightness}%)`;
+    context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+    bitmap.close();
+
+    if (ocrCrop > 0) {
+      const cropCanvas = document.createElement("canvas");
+      const cropRatio = ocrCrop / 100;
+      const sourceWidth = canvas.width * (1 - cropRatio);
+      const sourceHeight = canvas.height * (1 - cropRatio);
+      cropCanvas.width = Math.max(1, Math.round(sourceWidth));
+      cropCanvas.height = Math.max(1, Math.round(sourceHeight));
+      const cropContext = cropCanvas.getContext("2d");
+      if (!cropContext) return file;
+      cropContext.drawImage(
+        canvas,
+        canvas.width * cropRatio / 2,
+        canvas.height * cropRatio / 2,
+        sourceWidth,
+        sourceHeight,
+        0,
+        0,
+        cropCanvas.width,
+        cropCanvas.height,
+      );
+      const blob = await new Promise<Blob | null>((resolve) =>
+        cropCanvas.toBlob(resolve, "image/jpeg", 0.92),
+      );
+      return blob ? new File([blob], file.name, { type: "image/jpeg" }) : file;
+    }
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.92),
+    );
+    return blob ? new File([blob], file.name, { type: "image/jpeg" }) : file;
+  }
+
   async function checkSolutionImage() {
     if (!authToken) {
       setOcrNotice("Sign in before uploading a solution image.");
@@ -562,13 +617,14 @@ export default function HomePage() {
     try {
       const formData = new FormData();
       const selectedFiles = ocrFiles.length > 0 ? ocrFiles : [ocrFile].filter((file): file is File => Boolean(file));
-      selectedFiles.forEach((file) => formData.append("files", file));
+      const preparedFiles = await Promise.all(selectedFiles.map((file) => prepareOcrImage(file)));
+      preparedFiles.forEach((file) => formData.append("files", file));
       const endpoint = selectedFiles.length > 1
         ? "/api/v1/ocr/scan-batch"
         : "/api/v1/ocr/scan";
       if (selectedFiles.length === 1) {
         formData.delete("files");
-        formData.append("file", selectedFiles[0]);
+        formData.append("file", preparedFiles[0]);
       }
       const response = await fetch(endpoint, {
         method: "POST",
@@ -634,10 +690,12 @@ export default function HomePage() {
       });
       if (analysisResponse.ok) {
         const analysis = (await analysisResponse.json()) as {
+          analysis_id: string;
           status: "valid" | "invalid" | "unverifiable";
           explanation: string;
           next_hint: string;
         };
+        setSolutionAnalysisId(analysis.analysis_id);
         setOcrNotice(`${data.notice} ${analysis.explanation} ${analysis.next_hint}`);
       } else {
         setOcrNotice(data.notice);
@@ -653,8 +711,31 @@ export default function HomePage() {
     }
   }
 
+  async function challengeSolutionAnalysis() {
+    if (!solutionAnalysisId || solutionChallenge.trim().length < 3) return;
+    try {
+      const response = await fetch("/api/v1/solutions/challenge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          analysis_id: solutionAnalysisId,
+          challenge: solutionChallenge.trim(),
+        }),
+      });
+      if (!response.ok) throw new Error("Unable to record the challenge.");
+      const data = (await response.json()) as { notice: string };
+      setOcrNotice(data.notice);
+      setSolutionChallenge("");
+    } catch (error) {
+      setOcrNotice(error instanceof Error ? error.message : "Challenge could not be recorded.");
+    }
+  }
+
   return (
-    <main className="page-shell">
+    <main className="page-shell" id="main-content">
       <header className="topbar">
         <a className="brand" href="/" aria-label="MathMitra home">
           <span className="brand-mark" aria-hidden="true">M</span>
@@ -1043,6 +1124,25 @@ export default function HomePage() {
               }}
             />
             <p>JPEG, PNG or WebP · up to 10 pages · maximum 10 MB per image</p>
+            <div className="ocr-adjustments" aria-label="Image adjustments">
+              <label>
+                Rotation
+                <select value={ocrRotation} onChange={(event) => setOcrRotation(Number(event.target.value))}>
+                  <option value={0}>0 degrees</option>
+                  <option value={90}>Rotate 90 degrees</option>
+                  <option value={180}>Rotate 180 degrees</option>
+                  <option value={270}>Rotate 270 degrees</option>
+                </select>
+              </label>
+              <label>
+                Brightness: {ocrBrightness}%
+                <input type="range" min="60" max="140" value={ocrBrightness} onChange={(event) => setOcrBrightness(Number(event.target.value))} />
+              </label>
+              <label>
+                Trim edges: {ocrCrop}%
+                <input type="range" min="0" max="20" value={ocrCrop} onChange={(event) => setOcrCrop(Number(event.target.value))} />
+              </label>
+            </div>
             <button
               className="primary-link tutor-button"
               type="button"
@@ -1155,6 +1255,22 @@ export default function HomePage() {
             )}
             {ocrNotice && ocrLines.length > 0 && (
               <p className="ocr-notice">{ocrNotice}</p>
+            )}
+            {solutionAnalysisId && (
+              <div className="solution-challenge">
+                <label htmlFor="solution-challenge">
+                  Challenge this diagnosis
+                  <input
+                    id="solution-challenge"
+                    value={solutionChallenge}
+                    onChange={(event) => setSolutionChallenge(event.target.value)}
+                    placeholder="Explain why this step should be reconsidered"
+                  />
+                </label>
+                <button type="button" onClick={() => void challengeSolutionAnalysis()}>
+                  Record challenge
+                </button>
+              </div>
             )}
           </div>
         </div>

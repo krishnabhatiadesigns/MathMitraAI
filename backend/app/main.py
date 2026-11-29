@@ -367,6 +367,7 @@ class SolutionAnalysisResponse(BaseModel):
     explanation: str
     hypotheses: list[str]
     next_hint: str
+    error_type: Literal["conceptual", "procedural", "arithmetic", "unclassified"]
 
 
 class SolutionChallengeRequest(BaseModel):
@@ -381,6 +382,36 @@ class TutorSessionRequest(BaseModel):
     misconception: str | None = None
     hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"] = "nudge"
     session_id: str | None = None
+
+
+class ConceptGraphNode(BaseModel):
+    id: str
+    name: str
+    educational_level: str
+    difficulty: str
+    prerequisites: list[str]
+
+
+class ConceptGraphResponse(BaseModel):
+    nodes: list[ConceptGraphNode]
+    edges: list[dict[str, str]]
+
+
+class RevisionExercise(BaseModel):
+    id: str
+    concept_id: str
+    prompt: str
+    difficulty: str
+    error_tag: str
+
+
+class RevisionPlanResponse(BaseModel):
+    entries: list[RevisionExercise]
+    notice: str
+
+
+class InterventionStatusRequest(BaseModel):
+    status: Literal["open", "in_progress", "completed", "cancelled"]
 
 
 @asynccontextmanager
@@ -750,6 +781,7 @@ def tutor_explain(
             completion = Groq(api_key=api_key).chat.completions.create(
                 model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
                 temperature=0.2,
+                timeout=20.0,
                 messages=[
                     {
                         "role": "system",
@@ -790,6 +822,7 @@ def tutor_explain(
             RuntimeError,
             KeyError,
             IndexError,
+            TimeoutError,
         ):
             source = "reviewed_fallback"
             notice = "Groq was unavailable; using a topic-specific fallback."
@@ -1708,6 +1741,13 @@ def analyze_confirmed_solution(
         status = "invalid"
         invalid = next(line for line in line_results if line.status == "invalid")
         hypotheses = invalid.error_hypotheses
+        combined = " ".join(hypotheses)
+        if "distribution" in combined or "sign_flip" in combined:
+            error_type = "conceptual"
+        elif "dropped_term" in combined or "wrong_operation" in combined:
+            error_type = "procedural"
+        else:
+            error_type = "arithmetic"
         explanation = (
             f"The first likely issue is line {invalid.line_id}: "
             f"{invalid.message} The next step should be questioned rather than "
@@ -1720,11 +1760,13 @@ def analyze_confirmed_solution(
     elif statuses and all(item == "valid" for item in statuses):
         status = "valid"
         hypotheses = []
+        error_type = "unclassified"
         explanation = "The confirmed steps are symbolically consistent."
         next_hint = "Can you explain in words why each transformation preserved the equation?"
     else:
         status = "unverifiable"
         hypotheses = []
+        error_type = "unclassified"
         explanation = (
             "The work is not sufficient for a confident diagnosis. "
             "Confirm the transcription and low-confidence lines first."
@@ -1748,6 +1790,7 @@ def analyze_confirmed_solution(
         explanation=explanation,
         hypotheses=hypotheses,
         next_hint=next_hint,
+        error_type=error_type,
     )
 
 
@@ -1787,6 +1830,27 @@ def curriculum_concepts() -> ConceptsResponse:
             status_code=500,
             detail="Mathematical concept data is unavailable or invalid.",
         ) from exc
+
+
+@app.get("/api/v1/curriculum/graph", response_model=ConceptGraphResponse)
+def concept_dependency_graph() -> ConceptGraphResponse:
+    concepts = load_concepts()
+    nodes = [
+        ConceptGraphNode(
+            id=concept["id"],
+            name=concept["name"],
+            educational_level=concept["educational_level"],
+            difficulty=concept["difficulty"],
+            prerequisites=concept["prerequisites"],
+        )
+        for concept in concepts
+    ]
+    edges = [
+        {"from": prerequisite, "to": concept["id"]}
+        for concept in concepts
+        for prerequisite in concept["prerequisites"]
+    ]
+    return ConceptGraphResponse(nodes=nodes, edges=edges)
 
 
 @app.get(
@@ -2181,6 +2245,54 @@ def student_bug_bank(
     )
 
 
+@app.get("/api/v1/student/revision-plan", response_model=RevisionPlanResponse)
+def revision_plan(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> RevisionPlanResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    entries = (
+        db.query(BugBankEntry)
+        .filter(
+            BugBankEntry.student_id == current_user.id,
+            BugBankEntry.status != "resolved",
+        )
+        .order_by(BugBankEntry.last_seen.desc())
+        .limit(10)
+        .all()
+    )
+    question_by_concept: dict[str, list[dict]] = {}
+    for question in load_questions():
+        question_by_concept.setdefault(question["concept_id"], []).append(question)
+
+    exercises: list[RevisionExercise] = []
+    for entry in entries:
+        candidates = [
+            question
+            for question in question_by_concept.get(entry.concept_id, [])
+            if verify_question_answer(question)
+            and question["difficulty"] in {"foundation", "application"}
+        ]
+        for question in candidates[:2]:
+            exercises.append(
+                RevisionExercise(
+                    id=question["id"],
+                    concept_id=entry.concept_id,
+                    prompt=question["prompt"],
+                    difficulty=question["difficulty"],
+                    error_tag=entry.error_tag,
+                )
+            )
+    return RevisionPlanResponse(
+        entries=exercises,
+        notice=(
+            "Revision exercises are derived from the student's unresolved Bug Bank "
+            "topics and have answer keys that passed supported automated checks."
+        ),
+    )
+
+
 @app.get("/api/v1/teacher/dashboard", response_model=TeacherDashboard)
 def teacher_dashboard(
     current_user: User = Depends(get_current_user),
@@ -2379,6 +2491,65 @@ def create_intervention(
     )
 
 
+@app.get("/api/v1/teacher/interventions")
+def list_interventions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    if current_user.role != "teacher":
+        raise HTTPException(status_code=403, detail="Teacher role required.")
+    interventions = (
+        db.query(TeacherIntervention)
+        .filter(TeacherIntervention.teacher_id == current_user.id)
+        .order_by(TeacherIntervention.created_at.desc())
+        .all()
+    )
+    students = {
+        user.id: user.name
+        for user in db.query(User).filter(
+            User.id.in_([item.student_id for item in interventions])
+        ).all()
+    } if interventions else {}
+    concepts = {concept["id"]: concept["name"] for concept in load_concepts()}
+    return [
+        {
+            "id": item.id,
+            "student_id": item.student_id,
+            "student_name": students.get(item.student_id, "Student"),
+            "concept_id": item.concept_id,
+            "concept_name": concepts.get(item.concept_id, item.concept_id),
+            "recommendation": item.recommendation,
+            "status": item.status,
+            "created_at": item.created_at,
+        }
+        for item in interventions
+    ]
+
+
+@app.patch("/api/v1/teacher/interventions/{intervention_id}")
+def update_intervention_status(
+    intervention_id: str,
+    request: InterventionStatusRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if current_user.role != "teacher":
+        raise HTTPException(status_code=403, detail="Teacher role required.")
+    intervention = (
+        db.query(TeacherIntervention)
+        .filter(
+            TeacherIntervention.id == intervention_id,
+            TeacherIntervention.teacher_id == current_user.id,
+        )
+        .first()
+    )
+    if intervention is None:
+        raise HTTPException(status_code=404, detail="Intervention not found.")
+    intervention.status = request.status
+    db.commit()
+    return {"id": intervention.id, "status": intervention.status}
+
+
 @app.get("/api/v1/teacher/classes/{class_id}/progress")
 def class_progress(
     class_id: str,
@@ -2471,6 +2642,94 @@ def class_progress(
                 "count": count,
             }
             for (topic_id, error_tag), count in sorted(misconception_counts.items())
+        ],
+    }
+
+
+@app.get("/api/v1/teacher/classes/{class_id}/students/{student_id}")
+def teacher_student_detail(
+    class_id: str,
+    student_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if current_user.role != "teacher":
+        raise HTTPException(status_code=403, detail="Teacher role required.")
+    classroom = (
+        db.query(ClassRoom)
+        .filter(
+            ClassRoom.id == class_id,
+            ClassRoom.teacher_id == current_user.id,
+        )
+        .first()
+    )
+    if classroom is None:
+        raise HTTPException(status_code=404, detail="Class not found.")
+    enrollment = (
+        db.query(StudentClass)
+        .filter(
+            StudentClass.class_id == class_id,
+            StudentClass.student_id == student_id,
+        )
+        .first()
+    )
+    if enrollment is None:
+        raise HTTPException(status_code=404, detail="Student is not enrolled in this class.")
+    student = db.query(User).filter(User.id == student_id).first()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    histories = (
+        db.query(AssessmentHistory)
+        .filter(AssessmentHistory.user_id == student_id)
+        .order_by(AssessmentHistory.created_at.desc())
+        .all()
+    )
+    bugs = (
+        db.query(BugBankEntry)
+        .filter(BugBankEntry.student_id == student_id)
+        .order_by(BugBankEntry.last_seen.desc())
+        .all()
+    )
+    interventions = (
+        db.query(TeacherIntervention)
+        .filter(
+            TeacherIntervention.teacher_id == current_user.id,
+            TeacherIntervention.student_id == student_id,
+        )
+        .order_by(TeacherIntervention.created_at.desc())
+        .all()
+    )
+    concepts = {concept["id"]: concept["name"] for concept in load_concepts()}
+    return {
+        "student": {"id": student.id, "name": student.name, "email": student.email},
+        "recent_assessments": [
+            {
+                "assessment_id": item.assessment_id,
+                "concept_id": item.concept_id,
+                "concept_name": concepts.get(item.concept_id, item.concept_id),
+                "score_percent": item.score_percent,
+                "mastery_band": item.mastery_band,
+            }
+            for item in histories[:10]
+        ],
+        "bug_bank": [
+            {
+                "concept_id": item.concept_id,
+                "concept_name": concepts.get(item.concept_id, item.concept_id),
+                "error_tag": item.error_tag,
+                "count": item.count,
+                "status": item.status,
+            }
+            for item in bugs
+        ],
+        "interventions": [
+            {
+                "id": item.id,
+                "concept_name": concepts.get(item.concept_id, item.concept_id),
+                "recommendation": item.recommendation,
+                "status": item.status,
+            }
+            for item in interventions
         ],
     }
 

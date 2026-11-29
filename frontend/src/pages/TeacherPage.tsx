@@ -44,6 +44,21 @@ type Worksheet = {
   notice: string;
 };
 
+type Intervention = {
+  id: string;
+  student_id: string;
+  student_name: string;
+  concept_name: string;
+  recommendation: string;
+  status: "open" | "in_progress" | "completed" | "cancelled";
+};
+type StudentDetail = {
+  student: { id: string; name: string; email: string };
+  recent_assessments: { concept_name: string; score_percent: number; mastery_band: string }[];
+  bug_bank: { concept_name: string; error_tag: string; count: number; status: string }[];
+  interventions: { id: string; concept_name: string; recommendation: string; status: string }[];
+};
+
 const authHeaders = (): Record<string, string> => {
   const token = localStorage.getItem("mathmitra_token");
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -61,6 +76,8 @@ export default function TeacherPage() {
   const [studentId, setStudentId] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [interventions, setInterventions] = useState<Intervention[]>([]);
+  const [studentDetail, setStudentDetail] = useState<StudentDetail | null>(null);
 
   const loadProgress = useCallback(async (id: string) => {
     if (!id) return;
@@ -81,7 +98,34 @@ export default function TeacherPage() {
     setClassId((current) => current || data[0]?.id || "");
     setIsTeacher(true);
     if (data[0]?.id) await loadProgress(data[0].id);
+    await loadInterventions();
   }, [loadProgress]);
+
+  async function loadInterventions() {
+    const response = await fetch("/api/v1/teacher/interventions", { headers: authHeaders() });
+    if (response.ok) setInterventions((await response.json()) as Intervention[]);
+  }
+
+  async function loadStudentDetail(id: string) {
+    if (!classId || !id) return;
+    const response = await fetch(
+      `/api/v1/teacher/classes/${classId}/students/${id}`,
+      { headers: authHeaders() },
+    );
+    if (response.ok) setStudentDetail((await response.json()) as StudentDetail);
+  }
+
+  async function updateInterventionStatus(id: string, status: Intervention["status"]) {
+    const response = await fetch(`/api/v1/teacher/interventions/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ status }),
+    });
+    if (response.ok) {
+      setNotice("Intervention status updated.");
+      await loadInterventions();
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -187,7 +231,7 @@ export default function TeacherPage() {
   }
 
   return (
-    <main className="workspace-page">
+    <main className="workspace-page" id="main-content">
       <header className="workspace-header">
         <Link to="/" className="brand">MathMitra</Link>
         <nav>
@@ -303,7 +347,11 @@ export default function TeacherPage() {
                     <div className="workspace-actions">
                       <label>
                         Student for intervention
-                        <select value={studentId} onChange={(event) => setStudentId(event.target.value)}>
+                        <select value={studentId} onChange={(event) => {
+                          setStudentId(event.target.value);
+                          setStudentDetail(null);
+                          void loadStudentDetail(event.target.value);
+                        }}>
                           <option value="">Select enrolled student</option>
                           {progress.students.map((student) => (
                             <option key={student.id} value={student.id}>{student.name}</option>
@@ -317,6 +365,51 @@ export default function TeacherPage() {
                         Generate verified remedial worksheet
                       </button>
                     </div>
+                    {studentDetail && (
+                      <section className="student-detail-panel" aria-label="Student detail">
+                        <h2>{studentDetail.student.name}</h2>
+                        <p>{studentDetail.student.email}</p>
+                        <h3>Recent assessments</h3>
+                        {studentDetail.recent_assessments.map((assessment) => (
+                          <p key={`${assessment.concept_name}-${assessment.score_percent}`}>
+                            {assessment.concept_name}: {assessment.score_percent}% · {assessment.mastery_band}
+                          </p>
+                        ))}
+                        <h3>Bug Bank</h3>
+                        {studentDetail.bug_bank.map((entry) => (
+                          <p key={`${entry.concept_name}-${entry.error_tag}`}>
+                            {entry.concept_name}: {entry.error_tag.replace(/_/g, " ")} · {entry.count} · {entry.status}
+                          </p>
+                        ))}
+                      </section>
+                    )}
+                    {interventions.length > 0 && (
+                      <section className="intervention-list" aria-label="Intervention tracking">
+                        <h2>Intervention progress</h2>
+                        {interventions.map((item) => (
+                          <article key={item.id}>
+                            <strong>{item.student_name}</strong>
+                            <span>{item.concept_name}</span>
+                            <p>{item.recommendation}</p>
+                            <select
+                              value={item.status}
+                              aria-label={`Status for intervention ${item.id}`}
+                              onChange={(event) =>
+                                void updateInterventionStatus(
+                                  item.id,
+                                  event.target.value as Intervention["status"],
+                                )
+                              }
+                            >
+                              <option value="open">Open</option>
+                              <option value="in_progress">In progress</option>
+                              <option value="completed">Completed</option>
+                              <option value="cancelled">Cancelled</option>
+                            </select>
+                          </article>
+                        ))}
+                      </section>
+                    )}
                   </>
                 )}
               </>
