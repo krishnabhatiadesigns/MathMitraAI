@@ -21,7 +21,8 @@ python ml/evaluate_gsm8k_reasoning.py
 | DrawEduMath QA | 5,004 teacher-QA rows indexed | Handwritten-work QA evidence |
 | DrawEduMath predictions | Present locally | Not a teacher label; excluded from ground truth |
 | nanote/algebra_misconceptions | 1,130 expression-text rows normalized | Expression evidence only; no misconception labels |
-| CoLearn | Gated network access | Unavailable until repository access is granted |
+| CoLearn AI Tutor `Archive.zip` | 692 Math records indexed from the supplied local archive, with image-member paths | Paired question/solution examples for OCR and tutor-retrieval experiments |
+| CoLearn Hugging Face repository | Gated network access | Unavailable until repository access is granted |
 | MAP Kaggle competition | Authentication required | Unavailable until Kaggle credentials are configured |
 
 ## Honest limits
@@ -30,8 +31,13 @@ python ml/evaluate_gsm8k_reasoning.py
   misconception label.
 - Nanote contains expression text but no confirmed misconception category in
   the current downloaded schema.
+- The supplied CoLearn archive has question and worked-solution text plus
+  corresponding image assets, but no student error categories. Its examples
+  are indexed, not used as misconception labels or represented as verified
+  solution ground truth.
 - CROHME and MathWriting manifests contain symbolic labels where directly
   available; they are not presented as fully verified image-to-LaTeX line
   benchmarks.
-- CoLearn and MAP require external authorization and are not claimed to have
-  been ingested.
+- The separate CoLearn Hugging Face repository is gated, and MAP requires
+  external authorization. The supplied local CoLearn archive is indexed as
+  described above.

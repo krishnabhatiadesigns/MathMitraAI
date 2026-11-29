@@ -1,5 +1,7 @@
 import argparse
 import json
+import csv
+import io
 import zipfile
 import tarfile
 from pathlib import Path
@@ -10,6 +12,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 DOWNLOADS = Path.home() / "Downloads"
 DATA_DIR = ROOT / "ml" / "datasets" / "ingested"
+COLEARN_ARCHIVE = DOWNLOADS / "Archive.zip"
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> int:
@@ -159,7 +162,7 @@ def crohme_latex_index() -> dict:
         "source": "CROHME",
         "rows": write_jsonl(output, rows),
         "path": str(output),
-        "note": "Images indexed without inventing LaTeX labels. Match InkML/ground-truth files before OCR scoring.",
+        "note": "Image files are indexed with symbol sequences from matching LG files where present; sequences are not full LaTeX transcriptions.",
     }
 
 
@@ -216,7 +219,88 @@ def mathwriting_index() -> dict:
         "source": "MathWriting",
         "rows": write_jsonl(output, rows),
         "path": str(output),
-        "note": "Ink traces indexed without inventing line-level LaTeX.",
+        "note": "InkML samples are linked to symbol labels where sample IDs match; symbol sequences are not full expression transcriptions.",
+    }
+
+
+def ingest_local_colearn_archive(max_rows: int = 0) -> dict:
+    if not COLEARN_ARCHIVE.exists():
+        return {
+            "status": "missing",
+            "source": "CoLearn AI Tutor archive",
+            "path": str(COLEARN_ARCHIVE),
+        }
+
+    output = DATA_DIR / "colearn_ai_tutor_math.jsonl"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with zipfile.ZipFile(COLEARN_ARCHIVE) as package:
+        members = set(package.namelist())
+        csv_member = "final_question_data_with_audio_url.csv"
+        if csv_member not in members:
+            return {
+                "status": "invalid_archive",
+                "source": "CoLearn AI Tutor archive",
+                "error": "Expected question metadata CSV was not found.",
+            }
+        with package.open(csv_member) as source, output.open(
+            "w", encoding="utf-8"
+        ) as target:
+            text = io.TextIOWrapper(source, encoding="utf-8-sig", newline="")
+            reader = csv.DictReader(text)
+            for row in reader:
+                if row.get("subject", "").strip().lower() != "math":
+                    continue
+                question_id = row.get("question_id", "").strip()
+                if not question_id:
+                    continue
+                question_image = next(
+                    (
+                        f"question_images_english/{question_id}.{extension}"
+                        for extension in ("png", "jpg", "jpeg")
+                        if f"question_images_english/{question_id}.{extension}" in members
+                    ),
+                    None,
+                )
+                solution_image = next(
+                    (
+                        f"solution_images_english/{question_id}.{extension}"
+                        for extension in ("jpg", "png", "jpeg")
+                        if f"solution_images_english/{question_id}.{extension}" in members
+                    ),
+                    None,
+                )
+                normalized = {
+                    "source": "CoLearn AI Tutor dataset",
+                    "question_id": question_id,
+                    "subject": "Math",
+                    "grade": row.get("grade", "").strip(),
+                    "difficulty": row.get("difficulty_level", "").strip(),
+                    "question_type": row.get("question_type", "").strip(),
+                    "question_text_english": row.get("question_text_english", "").strip(),
+                    "solution_text_english": row.get("solution_text_english", "").strip(),
+                    "question_image_member": question_image,
+                    "solution_image_member": solution_image,
+                    "question_text_is_transcription_ground_truth": False,
+                    "solution_text_is_line_level_ocr_ground_truth": False,
+                    "misconception_label": None,
+                    "review_status": "dataset_example_unreviewed",
+                }
+                target.write(json.dumps(normalized, ensure_ascii=False) + "\n")
+                count += 1
+                if max_rows and count >= max_rows:
+                    break
+
+    return {
+        "status": "indexed",
+        "source": "CoLearn AI Tutor archive",
+        "rows": count,
+        "path": str(output),
+        "archive": str(COLEARN_ARCHIVE),
+        "note": (
+            "Math question/solution examples and paired image-member paths indexed. "
+            "Not misconception-labeled and not line-level OCR ground truth."
+        ),
     }
 
 
@@ -332,6 +416,7 @@ def main() -> None:
         ingest_drawedumath(args.drawedumath_limit),
         crohme_latex_index(),
         mathwriting_index(),
+        ingest_local_colearn_archive(),
         normalize_nanote_expressions(),
     ]
     if args.network:

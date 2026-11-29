@@ -1,9 +1,12 @@
 import json
+import zipfile
 from pathlib import Path
 
+import ml.dataset_ingestion as ingestion
 from ml.dataset_ingestion import (
     crohme_latex_index,
     ingest_gsm8k,
+    ingest_local_colearn_archive,
     mathwriting_index,
 )
 
@@ -33,3 +36,39 @@ def test_handwriting_manifests_never_fabricate_ground_truth() -> None:
         )
         row = json.loads(first_line)
         assert row["source"] == "CROHME"
+
+
+def test_colearn_archive_ingestion_preserves_images_and_no_labels(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    archive_path = tmp_path / "colearn.zip"
+    csv_contents = (
+        "question_id,subject,grade,difficulty_level,question_type,"
+        "question_text_english,solution_text_english\n"
+        "math-1,Math,8,D1,Algebra,Find x,Subtract 2 from both sides\n"
+        "science-1,Science,8,D2,Physics,Find speed,Use distance over time\n"
+    )
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            "final_question_data_with_audio_url.csv",
+            csv_contents,
+        )
+        archive.writestr(
+            "question_images_english/math-1.png",
+            b"question",
+        )
+        archive.writestr(
+            "solution_images_english/math-1.jpg",
+            b"solution",
+        )
+    monkeypatch.setattr(ingestion, "COLEARN_ARCHIVE", archive_path)
+    monkeypatch.setattr(ingestion, "DATA_DIR", tmp_path / "out")
+
+    report = ingest_local_colearn_archive()
+    assert report["rows"] == 1
+    row = json.loads(Path(report["path"]).read_text(encoding="utf-8").strip())
+    assert row["question_image_member"] == "question_images_english/math-1.png"
+    assert row["solution_image_member"] == "solution_images_english/math-1.jpg"
+    assert row["misconception_label"] is None
+    assert row["solution_text_is_line_level_ocr_ground_truth"] is False

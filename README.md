@@ -53,10 +53,12 @@ explicitly marked pending educator review.
 
 Dataset integration is reproducible through `ml/dataset_ingestion.py`.
 Local GSM8K, CROHME23, MathWriting and DrawEduMath manifests are indexed for
-reasoning or OCR evidence, while the downloaded nanote text set is expression
-data only. DrawEduMath model predictions and external answers are not teacher
-misconception labels. CoLearn and MAP require external authorization and remain
-unavailable until credentials/access are provided.
+reasoning or OCR evidence. The supplied CoLearn archive adds 692 Math
+question/solution records with paired image references; these are not
+misconception labels or verified answer ground truth. The downloaded nanote
+text set is expression data only. DrawEduMath model predictions and external
+answers are not teacher misconception labels. The separate CoLearn Hugging
+Face repository is gated, and MAP requires Kaggle authorization.
 
 ## Run locally
 
