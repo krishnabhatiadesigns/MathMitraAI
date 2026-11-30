@@ -173,7 +173,7 @@ def mathwriting_index() -> dict:
 
     rows: list[dict] = []
     with tarfile.open(archive, "r:gz") as package:
-        symbol_labels: dict[str, list[str]] = {}
+        symbol_annotations: dict[str, list[dict]] = {}
         try:
             labels_file = package.extractfile(
                 "mathwriting-2024/symbols.jsonl"
@@ -186,40 +186,61 @@ def mathwriting_index() -> dict:
                         continue
                     source_id = str(label_row.get("sourceSampleId", "")).strip()
                     label = str(label_row.get("label", "")).strip()
-                    if source_id and label:
-                        symbol_labels.setdefault(source_id, []).append(label)
+                    stroke_indices = label_row.get("strokeIndices")
+                    if (
+                        source_id
+                        and label
+                        and isinstance(stroke_indices, list)
+                        and all(isinstance(index, int) for index in stroke_indices)
+                    ):
+                        symbol_annotations.setdefault(source_id, []).append(
+                            {
+                                "label": label,
+                                "stroke_indices": stroke_indices,
+                            }
+                        )
         except KeyError:
             pass
         members = [
             member
             for member in package.getmembers()
             if member.name.endswith(".inkml")
+            and member.name.startswith(
+                ("mathwriting-2024/train/", "mathwriting-2024/test/")
+            )
         ]
-        for member in members[:5000]:
+        for member in members:
             sample_id = Path(member.name).stem
-            labels = symbol_labels.get(sample_id)
+            annotations = symbol_annotations.get(sample_id)
+            if not annotations:
+                continue
             rows.append(
                 {
                     "source": "MathWriting",
                     "archive": str(archive),
                     "archive_member": member.name,
                     "sample_id": sample_id,
-                    "symbol_sequence": labels,
-                    "latex": " ".join(labels) if labels else None,
-                    "label_status": (
-                        "symbol_sequence_available"
-                        if labels
-                        else "ink_available_label_unlinked"
+                    "split": (
+                        "train"
+                        if member.name.startswith("mathwriting-2024/train/")
+                        else "test"
                     ),
+                    "symbol_annotations": annotations,
+                    "label_status": "trace_level_symbol_labels_available",
                 }
             )
+            if len(rows) >= 5000:
+                break
     output = DATA_DIR / "mathwriting_manifest.jsonl"
     return {
         "status": "indexed",
         "source": "MathWriting",
         "rows": write_jsonl(output, rows),
         "path": str(output),
-        "note": "InkML samples are linked to symbol labels where sample IDs match; symbol sequences are not full expression transcriptions.",
+        "note": (
+            "Expression InkML samples are linked to symbol labels and trace indices; "
+            "these are not full expression transcriptions."
+        ),
     }
 
 

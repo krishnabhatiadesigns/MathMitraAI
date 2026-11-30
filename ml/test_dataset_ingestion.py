@@ -1,4 +1,6 @@
+import io
 import json
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -11,7 +13,11 @@ from ml.dataset_ingestion import (
 )
 
 
-def test_gsm8k_ingestion_keeps_reasoning_separate() -> None:
+def test_gsm8k_ingestion_keeps_reasoning_separate(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(ingestion, "DATA_DIR", tmp_path / "out")
     report = ingest_gsm8k(max_rows=20)
     assert report["status"] in {"ingested", "missing"}
     if report["status"] == "ingested":
@@ -36,6 +42,46 @@ def test_handwriting_manifests_never_fabricate_ground_truth() -> None:
         )
         row = json.loads(first_line)
         assert row["source"] == "CROHME"
+
+
+def test_mathwriting_index_links_source_ids_to_train_traces(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    archive_path = downloads / "mathwriting-2024.tgz"
+    annotation = {
+        "sourceSampleId": "expression-1",
+        "strokeIndices": [2],
+        "label": "\\sqrt",
+    }
+    with tarfile.open(archive_path, "w:gz") as archive:
+        labels = (json.dumps(annotation) + "\n").encode("utf-8")
+        labels_info = tarfile.TarInfo("mathwriting-2024/symbols.jsonl")
+        labels_info.size = len(labels)
+        archive.addfile(labels_info, io.BytesIO(labels))
+        inkml = b"<ink><trace id='2'>0 0 0,1 1 1</trace></ink>"
+        train_info = tarfile.TarInfo("mathwriting-2024/train/expression-1.inkml")
+        train_info.size = len(inkml)
+        archive.addfile(train_info, io.BytesIO(inkml))
+        symbol_info = tarfile.TarInfo("mathwriting-2024/symbols/expression-1.inkml")
+        symbol_info.size = len(inkml)
+        archive.addfile(symbol_info, io.BytesIO(inkml))
+    monkeypatch.setattr(ingestion, "DOWNLOADS", downloads)
+    monkeypatch.setattr(ingestion, "DATA_DIR", tmp_path / "out")
+
+    report = mathwriting_index()
+    rows = [
+        json.loads(line)
+        for line in Path(report["path"]).read_text(encoding="utf-8").splitlines()
+    ]
+    assert report["rows"] == 1
+    assert rows[0]["archive_member"] == "mathwriting-2024/train/expression-1.inkml"
+    assert rows[0]["symbol_annotations"] == [
+        {"label": "\\sqrt", "stroke_indices": [2]}
+    ]
+    assert rows[0]["label_status"] == "trace_level_symbol_labels_available"
 
 
 def test_colearn_archive_ingestion_preserves_images_and_no_labels(
