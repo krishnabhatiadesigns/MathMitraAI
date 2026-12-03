@@ -32,7 +32,10 @@ from .auth import (
     verify_password,
 )
 from .database import Base, engine, get_db
-from .misconception_model import predict_setfit_misconception
+from .misconception_model import (
+    load_setfit_model_metadata,
+    predict_setfit_misconception,
+)
 from .models import (
     AssessmentAttempt,
     AssessmentHistory,
@@ -62,9 +65,18 @@ from ml.misconception_text import build_setfit_text
 CURRICULUM_PROFILES_PATH = WORKSPACE_ROOT / "curriculum" / "profiles.json"
 CONCEPTS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "fractions.json"
 QUESTIONS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "questions.json"
-SETFIT_MODEL_PATH = (
-    WORKSPACE_ROOT / "ml" / "artifacts" / "setfit_misconception_classifier"
-)
+_setfit_model_setting = os.getenv("MATHMITRA_SETFIT_MODEL_PATH", "").strip()
+if _setfit_model_setting:
+    _configured_setfit_path = Path(_setfit_model_setting).expanduser()
+    SETFIT_MODEL_PATH = (
+        _configured_setfit_path
+        if _configured_setfit_path.is_absolute()
+        else WORKSPACE_ROOT / _configured_setfit_path
+    )
+else:
+    SETFIT_MODEL_PATH = (
+        WORKSPACE_ROOT / "ml" / "artifacts" / "setfit_misconception_classifier"
+    )
 SETFIT_MIN_TOP_SCORE = 0.60
 SETFIT_MIN_SCORE_MARGIN = 0.15
 COMPETITION_MODEL_PATH = (
@@ -202,7 +214,11 @@ class MisconceptionPredictionResponse(BaseModel):
     uncertainty_status: Literal["low_uncertainty", "uncertain", "insufficient_evidence"]
     relevant_evidence: list[str]
     suggested_next_diagnostic_step: str
-    model_status: Literal["experimental_synthetic", "unavailable"] = "unavailable"
+    model_status: Literal[
+        "experimental_synthetic",
+        "teacher_reviewed_selective",
+        "unavailable",
+    ] = "unavailable"
 
 
 class CompetitionClassifierRequest(BaseModel):
@@ -1360,6 +1376,7 @@ def predict_misconception(
                 "operation_pattern": operation_pattern,
             }
         )
+        model_metadata = load_setfit_model_metadata(str(SETFIT_MODEL_PATH))
         category, confidence, score_margin = predict_setfit_misconception(
             str(SETFIT_MODEL_PATH),
             model_text,
@@ -1375,18 +1392,43 @@ def predict_misconception(
             ),
         ))
 
-    if (
-        confidence < SETFIT_MIN_TOP_SCORE
-        or score_margin < SETFIT_MIN_SCORE_MARGIN
-    ):
+    is_teacher_reviewed = (
+        model_metadata["status"] == "teacher_reviewed_selective"
+    )
+    if is_teacher_reviewed:
+        abstention_policy = model_metadata["abstention_policy"]
+        minimum_top_score = float(abstention_policy["minimum_top_score"])
+        should_abstain = confidence < minimum_top_score
+        abstention_evidence = (
+            f"The calibrated abstention rule requires a top score of at least "
+            f"{minimum_top_score:.3f}; observed {confidence:.3f}."
+        )
+        model_status = "teacher_reviewed_selective"
+    else:
+        should_abstain = (
+            confidence < SETFIT_MIN_TOP_SCORE
+            or score_margin < SETFIT_MIN_SCORE_MARGIN
+        )
+        abstention_evidence = (
+            "The synthetic-demo model abstained under its uncalibrated "
+            "top-score and margin heuristics."
+        )
+        model_status = "experimental_synthetic"
+
+    if should_abstain:
         return persist(MisconceptionPredictionResponse(
             predicted_category="undetermined",
             confidence=confidence,
             uncertainty_status="uncertain",
             relevant_evidence=[
-                "The model abstained because its top score or separation from the next class did not meet the conservative heuristic.",
-                f"Uncalibrated top score: {confidence:.3f}; score margin: {score_margin:.3f}.",
-                "This experimental classifier has no teacher-reviewed learner data, so its score is not a calibrated probability.",
+                abstention_evidence,
+                f"Raw top score: {confidence:.3f}; score margin: {score_margin:.3f}.",
+                (
+                    "The threshold was selected on separate teacher-reviewed "
+                    "learner/question groups; the raw score is not a calibrated probability."
+                    if is_teacher_reviewed
+                    else "This experimental classifier has no teacher-reviewed learner data, so its score is not a calibrated probability."
+                ),
             ] + (
                 ["No step-by-step student work was supplied; a final-answer-only response limits the evidence."]
                 if not request.student_work
@@ -1395,8 +1437,22 @@ def predict_misconception(
             suggested_next_diagnostic_step=(
                 "Ask the learner to show their working and have an educator review the response before assigning a misconception."
             ),
-            model_status="experimental_synthetic",
+            model_status=model_status,
         ))
+
+    if is_teacher_reviewed:
+        policy = model_metadata["abstention_policy"]
+        model_evidence = (
+            "An abstention threshold was estimated on a separate, "
+            "teacher-reviewed calibration set using independent learner/question "
+            f"groups; its lower precision bound was {policy['lower_precision_bound']:.3f}. "
+            "The raw SetFit score is not a calibrated probability."
+        )
+    else:
+        model_evidence = (
+            "Experimental SetFit model trained only on synthetic examples; "
+            "its score is uncalibrated and not validated on learners."
+        )
 
     return persist(MisconceptionPredictionResponse(
         predicted_category=category,
@@ -1406,7 +1462,7 @@ def predict_misconception(
             f"The incorrect response was {request.student_response}.",
             f"The expected response was {request.expected_answer}.",
             f"Evidence quality was computed as {evidence_quality} from this learner's attempt history.",
-            "Experimental SetFit model trained only on synthetic examples; its score is uncalibrated and not validated on learners.",
+            model_evidence,
         ] + (
             ["No step-by-step student work was supplied; a final-answer-only response limits the evidence."]
             if not request.student_work
@@ -1415,7 +1471,7 @@ def predict_misconception(
         suggested_next_diagnostic_step=(
             "Ask a closely related prerequisite question and have an educator review this experimental prediction."
         ),
-        model_status="experimental_synthetic",
+        model_status=model_status,
     ))
 
 

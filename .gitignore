@@ -10,4 +10,6 @@ dist/
 ml/datasets/ingested/
 ml/artifacts/setfit_misconception_classifier/
 ml/artifacts/setfit_misconception_evaluation.json
+ml/artifacts/setfit_teacher_reviewed_classifier/
+ml/datasets/private_teacher_reviewed/
 /data/

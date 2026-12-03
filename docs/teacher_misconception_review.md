@@ -4,6 +4,91 @@ This workflow uses the seven `error_category` values expected by the current
 backend model. It is separate from the competition `root_code` classifier,
 CoLearn taxonomy labels, and any automatic labels written by the app.
 
+## Collecting genuine learner evidence
+
+The training template is
+`ml/datasets/teacher_labeled_misconceptions.csv`. It is intentionally
+header-only; do not fill it with generated examples or labels inferred by the
+live model. Add only examples for which documented permission is confirmed and
+the evidence has been de-identified. Never put student names, email addresses,
+account IDs, or free-text identifiers in the file. `learner_group_id` and
+`reviewer_id` must be pseudonymous stable IDs.
+
+Use the matching header-only
+`ml/datasets/teacher_labeled_misconceptions_calibration.csv` for calibration
+examples. Keep this file independent from the training file by learner,
+question, and sample.
+Copy both templates into the ignored
+`ml/datasets/private_teacher_reviewed/` directory before adding real data, so
+local review files cannot be committed accidentally:
+
+```powershell
+New-Item -ItemType Directory -Force ml\datasets\private_teacher_reviewed
+Copy-Item ml\datasets\teacher_labeled_misconceptions.csv ml\datasets\private_teacher_reviewed\training.csv
+Copy-Item ml\datasets\teacher_labeled_misconceptions_calibration.csv ml\datasets\private_teacher_reviewed\calibration.csv
+```
+
+Each training row must include the actual question prompt, expected answer and
+reasoning, student response and work, topic/curriculum context, exact
+`error_category`, evidence quality (`high` or `medium`), and educator review
+provenance. Set `source=teacher-reviewed`, `teacher_reviewed=yes`,
+`permission_confirmed=yes`, and `deidentified=yes` only after those conditions
+are met. Use ISO dates or timestamps for `reviewed_at`. Rows with weak,
+ambiguous, or incomplete work should not be assigned a training label.
+
+Keep the training CSV and calibration CSV separate. Use the same schema for
+both, and do not reuse a learner or question across them. Run the validator
+before the more expensive model workflows:
+
+```powershell
+python ml/training/validate_teacher_reviewed_misconceptions.py --dataset ml\datasets\private_teacher_reviewed\training.csv
+python ml/training/validate_teacher_reviewed_misconceptions.py --dataset ml\datasets\private_teacher_reviewed\calibration.csv
+```
+
+The validator reports label support, independent learner/question groups, and
+whether three-fold grouped evaluation is possible. It rejects synthetic rows,
+unconfirmed permission, and non-de-identified records. Private review files
+and trained teacher-reviewed model artifacts are ignored by Git.
+
+## Benchmark and train
+
+Once each category has at least three independent groups in the training
+dataset, compare both free backbones and both training presets:
+
+```powershell
+python -m pip install -r ml\requirements-setfit.txt
+python ml/training/benchmark_setfit_backbones.py --dataset ml\datasets\private_teacher_reviewed\training.csv
+```
+
+Use the benchmark results to choose a backbone and preset. Train only after
+that review, with the separate calibration file:
+
+```powershell
+python ml/training/train_teacher_reviewed_setfit_model.py `
+  --dataset ml\datasets\private_teacher_reviewed\training.csv `
+  --calibration-dataset ml\datasets\private_teacher_reviewed\calibration.csv `
+  --backbone minilm `
+  --settings standard
+```
+
+Training requires both files to have at least three independent groups per
+category and rejects any learner, question, or sample overlap between them.
+The calibration file must contain only one response per independent
+learner/question group so each calibration observation is independent.
+The model is not written unless the calibration groups support the requested
+90% precision floor at a 95% confidence level, with at least 30 accepted
+independent groups. This is a conservative selective-prediction threshold,
+not probability calibration or a claim of classroom accuracy. If the evidence
+is insufficient, the script fails closed instead of creating an auto-labeling
+model.
+
+The trained artifact is separate from the synthetic demo. To activate it,
+configure `MATHMITRA_SETFIT_MODEL_PATH` in the local `.env` file to point to
+`ml/artifacts/setfit_teacher_reviewed_classifier`, then restart the backend.
+The API reads the calibrated abstention rule from the artifact metadata. Keep
+the data and model artifacts local unless an approved data-handling process
+explicitly permits sharing them.
+
 ## Create the review queue
 
 ```powershell
@@ -25,7 +110,7 @@ vocabulary, but cannot establish performance on actual students.
 ## Labeling rubric
 
 Select one exact backend category only when the displayed question, expected
-answer, and student response support it:
+answer and reasoning, and student response/work support it:
 
 | `reviewed_error_category` | Use when the evidence indicates |
 |---|---|
@@ -63,8 +148,8 @@ to `ml/datasets/teacher_reviewed_synthetic_starter.csv`; it will not overwrite
 an existing export unless `--overwrite` is explicitly supplied. It never
 modifies `ml/datasets/teacher_labeled_misconceptions.csv` or the live model.
 
-The starter export remains synthetic even after teacher review. A genuine
-backend dataset requires consented, de-identified learner evidence and
-educator review; account-linked database attempts are not included in this
-workflow. Do not use the synthetic starter to claim real-world accuracy or
-replace the current backend classifier.
+The starter export remains synthetic even after teacher review. It cannot be
+copied into the genuine teacher-reviewed dataset or used to benchmark/train
+the teacher-reviewed model. Account-linked database attempts are not exported
+by this workflow. Do not use the synthetic starter to claim real-world
+accuracy or replace the current backend classifier.

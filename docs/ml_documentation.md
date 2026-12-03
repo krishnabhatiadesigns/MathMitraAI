@@ -33,11 +33,20 @@ available. Use Google Colab for training rather than a low-power local device.
 There are zero teacher-reviewed training examples in the current
 `teacher_labeled_misconceptions.csv`. The SetFit model is therefore an
 experimental UI/backend demonstration only, not validated classroom evidence.
+For genuine data, use the separate teacher-reviewed validation, grouped
+benchmark, and calibrated training workflow in
+[`teacher_misconception_review.md`](teacher_misconception_review.md). Its
+trainer requires permission-confirmed, de-identified examples and a separate
+calibration file; it refuses to save a model when the calibration sample does
+not support the requested precision floor. The synthetic review queue is never
+accepted by this training path.
 
 ## API behaviour
 
 The `/api/v1/diagnostics/predict` route rejects correct answers, refuses
-classification from too little learner attempt evidence, reports the
-experimental synthetic provenance, and always keeps predictions uncertain.
-The model's returned class score is not calibrated confidence. Predictions
-are supporting context, not confirmed diagnoses.
+classification from too little learner attempt evidence, and always keeps
+predictions uncertain. The synthetic demo reports its provenance and uses
+uncalibrated heuristics. A separately trained teacher-reviewed artifact uses
+its independent-group abstention threshold; the raw SetFit score is not a
+calibrated probability. Predictions are supporting context, not confirmed
+diagnoses.

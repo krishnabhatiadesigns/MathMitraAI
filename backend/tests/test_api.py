@@ -5,6 +5,7 @@ from uuid import uuid4
 import cv2
 import numpy as np
 from sqlalchemy import create_engine, inspect, text
+import pytest
 
 from backend.app.database import SessionLocal
 from backend.app.models import AssessmentAttempt, MisconceptionPrediction
@@ -428,6 +429,11 @@ def test_setfit_misconception_prediction_uses_repeated_attempts_and_persists(
         return "incorrect mathematical operation", 0.81, 0.52
 
     monkeypatch.setattr(main_module, "predict_setfit_misconception", fake_predict)
+    monkeypatch.setattr(
+        main_module,
+        "load_setfit_model_metadata",
+        lambda _path: {"status": "experimental_synthetic_demo"},
+    )
 
     response = client.post(
         "/api/v1/diagnostics/predict",
@@ -504,6 +510,11 @@ def test_misconception_prediction_abstains_on_low_or_ambiguous_scores(
         return "incorrect mathematical operation", 0.52, 0.04
 
     monkeypatch.setattr(main_module, "predict_setfit_misconception", fake_predict)
+    monkeypatch.setattr(
+        main_module,
+        "load_setfit_model_metadata",
+        lambda _path: {"status": "experimental_synthetic_demo"},
+    )
 
     response = client.post(
         "/api/v1/diagnostics/predict",
@@ -527,6 +538,91 @@ def test_misconception_prediction_abstains_on_low_or_ambiguous_scores(
     assert "show their working" in result["suggested_next_diagnostic_step"]
     assert "Question: Find 1/4 + 1/2." in observed_texts[0]
     assert "final-answer-only" in " ".join(result["relevant_evidence"])
+
+
+@pytest.mark.parametrize(
+    ("score", "expected_category"),
+    [
+        (0.70, "incorrect mathematical operation"),
+        (0.60, "undetermined"),
+    ],
+)
+def test_teacher_reviewed_model_uses_calibrated_abstention_threshold(
+    monkeypatch,
+    tmp_path,
+    score: float,
+    expected_category: str,
+) -> None:
+    headers = create_auth_headers(f"prediction-reviewed-{uuid4()}@example.test")
+    user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    with SessionLocal() as db:
+        for question_id, response_value in (
+            ("frac-004", "1/6"),
+            ("frac-005", "1/9"),
+        ):
+            db.add(
+                AssessmentAttempt(
+                    session_id=f"reviewed-test-{uuid4()}",
+                    user_id=user_id,
+                    question_id=question_id,
+                    concept_id="adding-unlike-fractions",
+                    response=response_value,
+                    correct=False,
+                    time_taken_ms=1000,
+                    confidence_before=4,
+                    error_category="adds_across_both_terms",
+                    difficulty="application",
+                    is_prerequisite=False,
+                )
+            )
+        db.commit()
+    model_path = tmp_path / "teacher-reviewed-model"
+    model_path.mkdir()
+    monkeypatch.setattr(main_module, "SETFIT_MODEL_PATH", model_path)
+    monkeypatch.setattr(
+        main_module,
+        "predict_setfit_misconception",
+        lambda _path, _text: ("incorrect mathematical operation", score, 0.05),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "load_setfit_model_metadata",
+        lambda _path: {
+            "status": "teacher_reviewed_selective",
+            "abstention_policy": {
+                "minimum_top_score": 0.65,
+                "target_precision": 0.90,
+                "confidence_level": 0.95,
+                "lower_precision_bound": 0.91,
+            },
+        },
+    )
+
+    response = client.post(
+        "/api/v1/diagnostics/predict",
+        headers=headers,
+        json={
+            "educational_level": "middle",
+            "curriculum_profile": "in-ncert-cbse",
+            "topic": "adding-unlike-fractions",
+            "question_id": "frac-004",
+            "expected_answer": "3/4",
+            "student_response": "1/6",
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["predicted_category"] == expected_category
+    assert result["model_status"] == "teacher_reviewed_selective"
+    if score >= 0.65:
+        assert "not a calibrated probability" in " ".join(
+            result["relevant_evidence"]
+        )
+    else:
+        assert "calibrated abstention rule" in " ".join(
+            result["relevant_evidence"]
+        )
 
 
 def test_misconception_model_returns_uncertainty_status() -> None:

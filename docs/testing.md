@@ -62,11 +62,16 @@ support real-student accuracy claims.
 
 Focused tests also cover enriched problem/work context, conservative
 abstention for weak or ambiguous scores, teacher-review provenance checks, and
-learner/question leakage prevention in the comparison folds. The
+learner/question leakage prevention in the comparison folds, calibration
+threshold selection on independent groups, and API use of a
+teacher-reviewed model's stored abstention policy. The
 `ml/training/benchmark_setfit_backbones.py` workflow compares two free
 Apache-2.0 sentence encoders and two training presets only after sufficient
 teacher-reviewed data is available; it intentionally fails on the current
 empty reviewed-data template.
+`ml/training/train_teacher_reviewed_setfit_model.py` additionally requires
+separate learner-/question-disjoint training and calibration files, and fails
+closed when the calibration sample cannot support its precision floor.
 
 ## OCR evaluation
 

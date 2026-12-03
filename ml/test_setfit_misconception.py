@@ -24,6 +24,7 @@ def test_setfit_text_contains_math_context_without_question_id() -> None:
             "operation_pattern": "add fractions",
             "question_prompt": "Add one half and one quarter.",
             "expected_answer": "3/4",
+            "expected_reasoning": "Convert to fourths, then add numerators.",
             "student_response": "1/6",
             "student_work": "1+1 / 2+4 = 2/6",
             "ocr_hypothesis": "possible_wrong_operation_or_arithmetic_slip",
@@ -33,6 +34,7 @@ def test_setfit_text_contains_math_context_without_question_id() -> None:
     assert "Math topic: adding-unlike-fractions." in text
     assert "Question: Add one half and one quarter." in text
     assert "Expected answer: 3/4." in text
+    assert "Expected reasoning: Convert to fourths, then add numerators." in text
     assert "Student response: 1/6." in text
     assert "Student work: 1+1 / 2+4 = 2/6." in text
     assert "Transcription evidence:" in text
@@ -82,6 +84,48 @@ def test_setfit_model_loading_checks_synthetic_provenance(
         assert misconception_model.load_setfit_model(str(tmp_path)) is not None
     finally:
         misconception_model.load_setfit_model.cache_clear()
+
+
+def test_teacher_reviewed_model_requires_calibrated_abstention_metadata(
+    tmp_path: Path,
+) -> None:
+    metadata_path = tmp_path / "mathmitra_model_metadata.json"
+    metadata_path.write_text(
+        '{"model":"SetFit","status":"teacher_reviewed_selective",'
+        '"training_source":"teacher-reviewed","confidence_calibrated":false,'
+        '"calibration_method":"independent_group_bonferroni_wilson_precision_floor",'
+        '"abstention_policy":{"minimum_top_score":0.72,"target_precision":0.9,'
+        '"confidence_level":0.95,'
+        '"lower_precision_bound":0.91,"accepted_groups":40,'
+        '"calibration_groups":40,"candidate_thresholds":1,'
+        '"minimum_accepted_groups":30}}',
+        encoding="utf-8",
+    )
+
+    metadata = misconception_model.load_setfit_model_metadata(str(tmp_path))
+
+    assert metadata["status"] == "teacher_reviewed_selective"
+    assert metadata["abstention_policy"]["minimum_top_score"] == 0.72
+
+
+def test_teacher_reviewed_model_rejects_unmet_precision_bound(
+    tmp_path: Path,
+) -> None:
+    metadata_path = tmp_path / "mathmitra_model_metadata.json"
+    metadata_path.write_text(
+        '{"model":"SetFit","status":"teacher_reviewed_selective",'
+        '"training_source":"teacher-reviewed","confidence_calibrated":false,'
+        '"calibration_method":"independent_group_bonferroni_wilson_precision_floor",'
+        '"abstention_policy":{"minimum_top_score":0.72,"target_precision":0.9,'
+        '"confidence_level":0.95,'
+        '"lower_precision_bound":0.84,"accepted_groups":40,'
+        '"calibration_groups":40,"candidate_thresholds":1,'
+        '"minimum_accepted_groups":30}}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="invalid abstention policy"):
+        misconception_model.load_setfit_model_metadata(str(tmp_path))
 
 
 def test_predict_setfit_misconception_uses_top_class_score(monkeypatch) -> None:

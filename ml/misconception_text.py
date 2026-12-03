@@ -14,6 +14,7 @@ def build_setfit_text(row: Mapping[str, object]) -> str:
     question_prompt = value("question_prompt")
     question_template = value("question_template")
     expected_answer = value("expected_answer")
+    expected_reasoning = value("expected_reasoning")
     student_response = value("student_response")
     student_work = value("student_work")
     ocr_hypothesis = value("ocr_hypothesis")
@@ -28,12 +29,10 @@ def build_setfit_text(row: Mapping[str, object]) -> str:
         fields.append(f"Question: {question_prompt}.")
     elif question_template:
         fields.append(f"Question template: {question_template}.")
-    fields.extend(
-        [
-            f"Expected answer: {expected_answer}.",
-            f"Student response: {student_response}.",
-        ]
-    )
+    fields.append(f"Expected answer: {expected_answer}.")
+    if expected_reasoning:
+        fields.append(f"Expected reasoning: {expected_reasoning}.")
+    fields.append(f"Student response: {student_response}.")
     if student_work:
         fields.append(f"Student work: {student_work}.")
     if ocr_hypothesis:

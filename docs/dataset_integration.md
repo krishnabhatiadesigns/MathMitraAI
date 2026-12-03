@@ -387,23 +387,44 @@ competition `root_code` classifier uses a different taxonomy and is not
 interchangeable with the backend's `error_category` labels.
 
 For real-data evaluation, `ml/datasets/teacher_labeled_misconceptions.csv` is
-an empty template. Add only consented, anonymized rows with a pseudonymous
-`learner_group_id`, `question_prompt`, `student_work`, expected and student
-answers, a teacher-reviewed category, evidence quality, and review provenance.
-Do not include student names, email addresses, or other identifying details.
-The benchmark accepts only `source=teacher-reviewed` and
-`teacher_reviewed=yes`; it rejects the synthetic starter queue.
+an empty template. Add only permission-confirmed, de-identified rows with a
+pseudonymous `learner_group_id`, question prompt, expected answer and
+reasoning, student response and work, teacher-reviewed category, evidence
+quality, and review provenance. Mark `permission_confirmed=yes` and
+`deidentified=yes`; do not include student names, email addresses, account IDs,
+or other identifying details. The benchmark accepts only
+`source=teacher-reviewed` and `teacher_reviewed=yes`; it rejects the synthetic
+starter queue.
+
+Validate a training file and a separate calibration file independently:
+
+```powershell
+python ml/training/validate_teacher_reviewed_misconceptions.py --dataset ml\datasets\private_teacher_reviewed\training.csv
+python ml/training/validate_teacher_reviewed_misconceptions.py --dataset ml\datasets\private_teacher_reviewed\calibration.csv
+```
 
 When there is sufficient reviewed data, compare two free Apache-2.0 backbones
 and two training presets with the same question- and learner-grouped folds:
 
 ```powershell
-python ml/training/benchmark_setfit_backbones.py
+python -m pip install -r ml\requirements-setfit.txt
+python ml/training/benchmark_setfit_backbones.py --dataset ml\datasets\private_teacher_reviewed\training.csv
 ```
 
-The script requires at least three independent groups per category and stops
-when the dataset is empty or too sparse. This workspace currently has no
-teacher-reviewed learner rows, so no benchmark score can yet be produced.
+The script requires at least three independent learner/question groups per
+category and stops when the dataset is empty or too sparse. This workspace
+currently has no teacher-reviewed learner rows, so no benchmark score can yet
+be produced. After choosing a candidate from the grouped benchmark, train with
+the separate calibration set:
+
+```powershell
+python ml/training/train_teacher_reviewed_setfit_model.py --dataset ml\datasets\private_teacher_reviewed\training.csv --calibration-dataset ml\datasets\private_teacher_reviewed\calibration.csv --backbone minilm --settings standard
+```
+
+The trainer refuses to write a model unless calibration supports a
+conservative precision floor across independent groups. See
+[`teacher_misconception_review.md`](teacher_misconception_review.md) for the
+full process and limitations.
 
 ## Teacher review queue for backend labels
 

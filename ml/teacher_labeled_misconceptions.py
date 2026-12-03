@@ -25,12 +25,15 @@ REQUIRED_FIELDS = {
     "question_id",
     "question_prompt",
     "expected_answer",
+    "expected_reasoning",
     "student_response",
     "student_work",
     "error_category",
     "evidence_quality",
     "source",
     "teacher_reviewed",
+    "permission_confirmed",
+    "deidentified",
     "reviewer_id",
     "reviewed_at",
 }
@@ -80,6 +83,14 @@ def load_teacher_reviewed_rows(path: Path) -> list[dict[str, str]]:
             "reviewed",
         }:
             raise ValueError(f"{sample_id}: teacher_reviewed must be confirmed.")
+        if row["permission_confirmed"].strip().lower() not in {"yes", "true"}:
+            raise ValueError(
+                f"{sample_id}: permission_confirmed must be confirmed before use."
+            )
+        if row["deidentified"].strip().lower() not in {"yes", "true"}:
+            raise ValueError(
+                f"{sample_id}: deidentified must be confirmed before use."
+            )
 
         empty_fields = [
             field
@@ -132,6 +143,21 @@ def load_teacher_reviewed_rows(path: Path) -> list[dict[str, str]]:
         seen_responses[response_key] = label
 
     return rows
+
+
+def require_disjoint_review_groups(
+    training_rows: list[dict[str, str]],
+    calibration_rows: list[dict[str, str]],
+) -> None:
+    for field in ("learner_group_id", "question_id", "sample_id"):
+        training_ids = {row[field].strip() for row in training_rows}
+        calibration_ids = {row[field].strip() for row in calibration_rows}
+        overlap = training_ids & calibration_ids
+        if overlap:
+            raise ValueError(
+                f"Training and calibration data share {field} values; "
+                "use independent learners and questions."
+            )
 
 
 def leakage_safe_group_ids(rows: list[dict[str, str]]) -> list[int]:
@@ -201,39 +227,58 @@ def grouped_cross_validation_splits(
             f"groups for cross-validation; insufficient support: {insufficient}"
         )
 
-    splitter = StratifiedGroupKFold(
-        n_splits=n_splits,
-        shuffle=True,
-        random_state=42,
+    last_issue = "No valid grouped folds could be created."
+    for seed in range(42, 142):
+        splitter = StratifiedGroupKFold(
+            n_splits=n_splits,
+            shuffle=True,
+            random_state=seed,
+        )
+        splits = []
+        invalid_split = False
+        for fold_number, (train_indices, test_indices) in enumerate(
+            splitter.split(
+                [row["student_response"] for row in rows],
+                labels,
+                groups,
+            ),
+            start=1,
+        ):
+            train = train_indices.tolist()
+            test = test_indices.tolist()
+            train_labels = [labels[index] for index in train]
+            missing_labels = unique_labels - set(train_labels)
+            low_support = {
+                label: count
+                for label, count in (
+                    (value, train_labels.count(value)) for value in unique_labels
+                )
+                if count < 2
+            }
+            if missing_labels or low_support:
+                last_issue = (
+                    f"Fold {fold_number} lacks SetFit training support: "
+                    f"missing={sorted(missing_labels)}, fewer_than_two={low_support}."
+                )
+                invalid_split = True
+                break
+
+            train_questions = {rows[index]["question_id"] for index in train}
+            test_questions = {rows[index]["question_id"] for index in test}
+            train_learners = {rows[index]["learner_group_id"] for index in train}
+            test_learners = {rows[index]["learner_group_id"] for index in test}
+            if train_questions & test_questions or train_learners & test_learners:
+                last_issue = (
+                    f"Fold {fold_number} contains question or learner leakage."
+                )
+                invalid_split = True
+                break
+            splits.append((train, test))
+
+        if not invalid_split:
+            return splits
+
+    raise ValueError(
+        "Could not form leakage-safe grouped folds with at least two training "
+        f"examples per category after 100 deterministic seeds. Last issue: {last_issue}"
     )
-    splits = []
-    for fold_number, (train_indices, test_indices) in enumerate(
-        splitter.split([row["student_response"] for row in rows], labels, groups),
-        start=1,
-    ):
-        train = train_indices.tolist()
-        test = test_indices.tolist()
-        train_labels = [labels[index] for index in train]
-        missing_labels = unique_labels - set(train_labels)
-        low_support = {
-            label: count
-            for label, count in (
-                (value, train_labels.count(value)) for value in unique_labels
-            )
-            if count < 2
-        }
-        if missing_labels or low_support:
-            raise ValueError(
-                f"Fold {fold_number} lacks SetFit training support: "
-                f"missing={sorted(missing_labels)}, fewer_than_two={low_support}."
-            )
-
-        train_questions = {rows[index]["question_id"] for index in train}
-        test_questions = {rows[index]["question_id"] for index in test}
-        train_learners = {rows[index]["learner_group_id"] for index in train}
-        test_learners = {rows[index]["learner_group_id"] for index in test}
-        if train_questions & test_questions or train_learners & test_learners:
-            raise ValueError(f"Fold {fold_number} contains question or learner leakage.")
-        splits.append((train, test))
-
-    return splits

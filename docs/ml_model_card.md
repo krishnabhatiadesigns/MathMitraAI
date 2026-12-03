@@ -42,10 +42,12 @@ Apache-2.0 sentence encoder is the SetFit backbone. It supplies general
 sentence representations, not pre-trained math-misconception labels. Switching
 to it is an experiment, not evidence that classification accuracy increased.
 
-The API also abstains with an `undetermined` category when the top score is
-below 0.60 or its margin over the next class is below 0.15. These are
-conservative routing heuristics, not calibrated thresholds; every SetFit
-prediction remains marked experimental and uncertain.
+The synthetic-demo API abstains with an `undetermined` category when its top
+score is below 0.60 or its margin over the next class is below 0.15. These are
+uncalibrated heuristics. A separately trained, teacher-reviewed model uses an
+abstention threshold estimated from an independent calibration file; raw
+SetFit scores remain uncalibrated probabilities, and the API reports that
+distinction.
 
 ## Training and validation
 
@@ -56,11 +58,14 @@ The script rejects non-synthetic rows and conflicting labels, deduplicates
 examples, evaluates on a question-grouped synthetic holdout, then fits the
 demo model using all 23 available synthetic rows. It writes the model to
 `ml/artifacts/setfit_misconception_classifier` and an evaluation report to
-`ml/artifacts/setfit_misconception_evaluation.json`. The tiny held-out score
-must not be treated as real-learner accuracy. The API also marks all results
-as `experimental_synthetic`, keeps the uncertainty status at `uncertain`, and
-discloses that the model score is uncalibrated. Each prediction record stores
-the model status; legacy rows remain `NULL` after schema migration.
+`ml/artifacts/setfit_misconception_evaluation.json`. The latest local CPU run
+used a 19-row training partition and a four-row question-grouped holdout;
+accuracy was 0.50 and macro-F1 was 0.1667. This tiny synthetic result must not
+be treated as real-learner accuracy or evidence of improvement. The API also
+marks all results as `experimental_synthetic`, keeps the uncertainty status at
+`uncertain`, and discloses that the model score is uncalibrated. Each
+prediction record stores the model status; legacy rows remain `NULL` after
+schema migration.
 
 ## Evaluation status
 
@@ -71,9 +76,18 @@ examples with the synthetic demo model. The real-data benchmark is
 provenance and compares two Apache-2.0 backbones and two training presets on
 the same three-fold split, grouped so neither learners nor questions cross
 folds. It requires at least three independent groups per category and usable
-reviewed work. Run it only after consented, anonymized, educator-reviewed
-examples have been collected. Its cross-validation scores measure agreement
-with those labels, not proven classroom accuracy.
+reviewed work. Run it only after permission-confirmed, de-identified,
+educator-reviewed examples have been collected. Its cross-validation scores
+measure agreement with those labels, not proven classroom accuracy.
+
+`ml/training/train_teacher_reviewed_setfit_model.py` trains a selected
+backbone/preset only on validated teacher-reviewed rows and requires a separate
+group-disjoint calibration dataset. It creates a deployable model only when a
+Bonferroni-adjusted Wilson lower bound supports the configured accepted-group
+precision floor. This calibration policy is not a probability calibration and
+does not replace final, independent classroom evaluation. See
+[`docs/teacher_misconception_review.md`](teacher_misconception_review.md) for
+the collection, validation, benchmark, and activation workflow.
 
 ## Limits and misuse
 
@@ -82,7 +96,7 @@ with those labels, not proven classroom accuracy.
 - no real OCR/handswriting dataset;
 - no real classroom or demographic validation;
 - possible label and template bias;
-- uncalibrated SetFit class scores;
+- uncalibrated SetFit class scores (including for teacher-reviewed models);
 - no causal or clinical interpretation.
 
 Do not present this prototype as validated educational performance. A real

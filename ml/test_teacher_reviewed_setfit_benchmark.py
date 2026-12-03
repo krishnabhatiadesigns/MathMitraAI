@@ -8,6 +8,13 @@ from ml.teacher_labeled_misconceptions import (
     grouped_cross_validation_splits,
     leakage_safe_group_ids,
     load_teacher_reviewed_rows,
+    require_disjoint_review_groups,
+)
+from ml.training.validate_teacher_reviewed_misconceptions import (
+    summarize_teacher_reviewed_data,
+)
+from ml.training.train_teacher_reviewed_setfit_model import (
+    train_teacher_reviewed_model,
 )
 
 
@@ -30,12 +37,15 @@ def _reviewed_rows() -> list[dict[str, str]]:
                     "question_id": f"question-{label_index}-{sample_index}",
                     "question_prompt": "Add one half and one quarter.",
                     "expected_answer": "3/4",
+                    "expected_reasoning": "Use denominator 4, then add 2/4 and 1/4.",
                     "student_response": f"{sample_index + 1}/6",
                     "student_work": "I added the numerators and denominators.",
                     "error_category": label,
                     "evidence_quality": "high",
                     "source": "teacher-reviewed",
                     "teacher_reviewed": "yes",
+                    "permission_confirmed": "yes",
+                    "deidentified": "yes",
                     "reviewer_id": "reviewer-01",
                     "reviewed_at": "2026-12-01",
                 }
@@ -61,6 +71,34 @@ def test_loader_accepts_only_complete_teacher_reviewed_rows(tmp_path: Path) -> N
     assert loaded[0]["teacher_reviewed"] == "yes"
 
 
+def test_training_and_calibration_templates_share_the_required_schema() -> None:
+    dataset_dir = Path(__file__).parent / "datasets"
+    with (dataset_dir / "teacher_labeled_misconceptions.csv").open(
+        encoding="utf-8"
+    ) as training_file:
+        training_header = next(csv.reader(training_file))
+    with (dataset_dir / "teacher_labeled_misconceptions_calibration.csv").open(
+        encoding="utf-8"
+    ) as calibration_file:
+        calibration_header = next(csv.reader(calibration_file))
+
+    assert training_header == calibration_header
+    assert REQUIRED_FIELDS <= set(training_header)
+
+
+def test_summary_reports_label_and_group_support() -> None:
+    summary = summarize_teacher_reviewed_data(_reviewed_rows())
+
+    assert summary["rows"] == 9
+    assert summary["independent_learner_question_groups"] == 9
+    assert summary["benchmark_ready"] is True
+    assert summary["independent_groups_per_label"] == {
+        "calculation error": 3,
+        "conceptual misunderstanding": 3,
+        "misreading the question": 3,
+    }
+
+
 def test_loader_rejects_synthetic_examples(tmp_path: Path) -> None:
     path = tmp_path / "synthetic.csv"
     rows = _reviewed_rows()
@@ -68,6 +106,20 @@ def test_loader_rejects_synthetic_examples(tmp_path: Path) -> None:
     _write_rows(path, rows)
 
     with pytest.raises(ValueError, match="source='teacher-reviewed'"):
+        load_teacher_reviewed_rows(path)
+
+
+@pytest.mark.parametrize("field", ["permission_confirmed", "deidentified"])
+def test_loader_rejects_unconfirmed_privacy_requirements(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    path = tmp_path / "not-cleared.csv"
+    rows = _reviewed_rows()
+    rows[0][field] = "no"
+    _write_rows(path, rows)
+
+    with pytest.raises(ValueError, match=field):
         load_teacher_reviewed_rows(path)
 
 
@@ -116,3 +168,38 @@ def test_grouped_cv_rejects_categories_without_enough_independent_groups() -> No
 
     with pytest.raises(ValueError, match="at least 3 independent"):
         grouped_cross_validation_splits(reduced_rows)
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("learner_group_id", "independent learners"),
+        ("question_id", "independent learners and questions"),
+    ],
+)
+def test_training_and_calibration_groups_must_be_disjoint(
+    field: str,
+    message: str,
+) -> None:
+    training_rows = _reviewed_rows()
+    calibration_rows = _reviewed_rows()
+    for index, row in enumerate(calibration_rows):
+        row["sample_id"] = f"calibration-{index}"
+        row["learner_group_id"] = f"calibration-learner-{index}"
+        row["question_id"] = f"calibration-question-{index}"
+    calibration_rows[0][field] = training_rows[0][field]
+
+    with pytest.raises(ValueError, match=message):
+        require_disjoint_review_groups(training_rows, calibration_rows)
+
+
+def test_teacher_trainer_cannot_lower_the_precision_floor(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="target_precision must be at least 0.90"):
+        train_teacher_reviewed_model(
+            [],
+            [],
+            backbone_name="minilm",
+            settings_name="standard",
+            output_dir=tmp_path / "model",
+            target_precision=0.89,
+        )
