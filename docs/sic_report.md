@@ -13,7 +13,8 @@ practice and demonstration dashboards.
 - Adaptive transparent question queue.
 - PBKDF2-SHA256 account security and bearer-token routes.
 - SQLite user and assessment-history persistence.
-- A Decision Tree / Random Forest synthetic misconception prototype.
+- A SetFit misconception model path with a synthetic-only experimental demo.
+- SymPy verification for supported algebraic transformations.
 - Uncertainty-aware misconception endpoint.
 - Groq tutor integration with reviewed fallback.
 - Fraction visual explanation.
@@ -26,9 +27,11 @@ practice and demonstration dashboards.
 
 ## Evidence shown honestly
 
-The implemented synthetic model held-out accuracy was 71.43% for Random Forest
-and 57.14% for Decision Tree. This is a small synthetic prototype, not real
-student evidence or a validated learning-outcome claim.
+The SetFit demo model has not yet been trained in this workspace. Its source
+dataset contains only 23 synthetic examples; there are no teacher-reviewed
+learner examples. Do not claim real-student accuracy. Train the explicit
+synthetic demo only in Colab with
+`python ml/training/train_setfit_misconception_model.py --synthetic-demo`.
 
 ## Differentiating demonstration
 

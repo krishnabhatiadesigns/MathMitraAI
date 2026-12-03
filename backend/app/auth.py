@@ -33,7 +33,7 @@ def validate_secret_configuration() -> None:
         raise RuntimeError(
             "MATHMITRA_SECRET_KEY must be configured outside development."
         )
-    if secret_key is not None and len(secret_key) < 32:
+    if secret_key and len(secret_key) < 32:
         raise RuntimeError("MATHMITRA_SECRET_KEY must be at least 32 characters.")
 
 

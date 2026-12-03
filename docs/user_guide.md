@@ -11,14 +11,50 @@
 
 ## Account access
 
-Use **Sign in** to login or register. Demo accounts are not real student data.
-Passwords must contain at least eight characters.
+Use **Sign in** to log in or register. During registration choose Student or
+Teacher, the available NCERT/CBSE prototype profile, and an educational stage.
+Other curriculum profiles remain planned and are not selectable as validated
+content. Passwords must contain at least eight characters. A teacher account
+can create classes and enroll registered students by email.
+
+## End-to-end teacher scenario
+
+1. Register a teacher account and open **Teacher workspace**.
+2. Create a class; register a separate student account and enroll that student
+   by email.
+3. Sign in as the student, complete a diagnostic, then return to the teacher
+   account.
+4. Review the class topic summary and student detail; create an intervention or
+   a remedial worksheet.
+
+Only use test accounts and data. A teacher cannot see students who are not
+enrolled in one of that teacher's classes.
+
+## OCR scenario
+
+OCR uses only UniMERNet and requires the separate Python 3.10 CPU OCR service
+to be running, with `UNIMERNET_MODEL_PATH` set to the supplied checkpoint
+directory, as well as an authenticated account. Upload a small test image,
+inspect and correct each transcribed line, and confirm the transcription
+before step verification. UniMERNet does not provide a calibrated confidence
+score; treat its transcription and symbolic checks as assistance, not proof
+that the handwriting was recognized correctly. In the current small
+100-formula evaluation, normalized exact match was 21% and CER was 0.4802.
+
+## Tutor scenario
+
+Ask **How do I add 1/4 and 1/2?** Start with **Nudge**, then request a concept
+hint or worked step if needed. The Groq response is optional; the reviewed
+offline fallback remains available. Do not present an unverified external
+answer as a validated curriculum lesson.
 
 ## Demo reset
 
-Use **Reset demo progress** in the no-login demonstration section. It clears
-prototype in-memory assessment state. It does not delete real SQLite account
-or assessment records.
+Use **Reset demo progress** in the no-login demonstration section to restore
+the sample summary and clear the currently displayed in-progress diagnostic.
+The confirmation explicitly notes that database records, including completed
+account or anonymous-assessment records, are retained; use only test data in
+this prototype.
 
 ## Privacy
 

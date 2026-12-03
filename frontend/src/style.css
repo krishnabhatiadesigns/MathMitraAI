@@ -200,7 +200,8 @@ h2 { margin: 0; font-size: 29px; letter-spacing: -1.2px; }
 .workspace-card h1 { margin: 0; color: #274238; font-size: clamp(24px, 4vw, 38px); }
 .workspace-card h2 { margin: 18px 0 8px; color: #274238; font-size: 18px; }
 .workspace-card label { display: grid; gap: 6px; color: #65766f; font-size: 11px; font-weight: 700; }
-.workspace-card input, .workspace-card select { box-sizing: border-box; min-height: 40px; border: 1px solid #dee7e1; border-radius: 8px; padding: 8px 10px; background: #fbfcfb; color: #274238; }
+.workspace-card input, .workspace-card select, .workspace-card textarea { box-sizing: border-box; min-height: 40px; border: 1px solid #dee7e1; border-radius: 8px; padding: 8px 10px; background: #fbfcfb; color: #274238; font: inherit; }
+.workspace-card textarea { width: 100%; resize: vertical; }
 .workspace-actions, .workspace-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .workspace-form label { flex: 1; min-width: 170px; }
 .workspace-card button { min-height: 38px; border: 1px solid #d8e5dc; border-radius: 8px; padding: 8px 12px; background: #edf5ef; color: #267c5f; font-size: 11px; font-weight: 700; cursor: pointer; }
@@ -213,6 +214,10 @@ h2 { margin: 0; font-size: 29px; letter-spacing: -1.2px; }
 .teacher-metrics { display: flex; flex-wrap: wrap; gap: 15px; color: #40584f; font-size: 11px; font-weight: 700; }
 .teacher-chart { min-height: 300px; }
 .misconception-heatmap { border-top: 1px solid #e6ece7; padding-top: 10px; }
+.competition-preview-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.competition-preview-form label:nth-child(n + 3) { grid-column: 1 / -1; }
+.competition-preview-form button { justify-self: start; }
+.competition-preview-result { border-left: 3px solid #d6a64a; padding: 10px 12px; color: #40584f; }
 .heatmap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
 .heatmap-grid article { display: grid; gap: 5px; border: 1px solid #e1e9e3; border-radius: 8px; padding: 10px; color: #40584f; font-size: 10px; }
 .heatmap-grid article span { text-transform: capitalize; }
@@ -283,6 +288,9 @@ footer { display: flex; justify-content: space-between; padding: 20px 0 25px; bo
 :root[data-theme="dark"] h1,
 :root[data-theme="dark"] h2,
 :root[data-theme="dark"] h3 { color: #e7f2ec; }
+:root[data-theme="dark"] .workspace-card input,
+:root[data-theme="dark"] .workspace-card select,
+:root[data-theme="dark"] .workspace-card textarea { border-color: #3a5147; background: #101916; color: #e7f2ec; }
 
 @media (max-width: 900px) {
   .page-shell { padding: 0 5%; }

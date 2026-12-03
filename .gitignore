@@ -8,4 +8,6 @@ dist/
 .DS_Store
 *.db
 ml/datasets/ingested/
+ml/artifacts/setfit_misconception_classifier/
+ml/artifacts/setfit_misconception_evaluation.json
 /data/

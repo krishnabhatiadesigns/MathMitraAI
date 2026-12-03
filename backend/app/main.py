@@ -3,6 +3,7 @@ import hashlib
 import os
 import re
 import secrets
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,14 +11,17 @@ from typing import Literal
 from uuid import uuid4
 
 import joblib
-import pandas as pd
 import httpx
 import sympy as sp
 from groq import APIError
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 from .auth import (
     create_access_token,
@@ -28,6 +32,7 @@ from .auth import (
     verify_password,
 )
 from .database import Base, engine, get_db
+from .misconception_model import predict_setfit_misconception
 from .models import (
     AssessmentAttempt,
     AssessmentHistory,
@@ -48,10 +53,23 @@ from .ocr.providers import get_ocr_provider
 
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
+if str(WORKSPACE_ROOT) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE_ROOT))
+
+from ml.competition_features import build_model_text
+from ml.misconception_text import build_setfit_text
+
 CURRICULUM_PROFILES_PATH = WORKSPACE_ROOT / "curriculum" / "profiles.json"
 CONCEPTS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "fractions.json"
 QUESTIONS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "questions.json"
-MODEL_PATH = WORKSPACE_ROOT / "ml" / "artifacts" / "misconception_classifier.joblib"
+SETFIT_MODEL_PATH = (
+    WORKSPACE_ROOT / "ml" / "artifacts" / "setfit_misconception_classifier"
+)
+SETFIT_MIN_TOP_SCORE = 0.60
+SETFIT_MIN_SCORE_MARGIN = 0.15
+COMPETITION_MODEL_PATH = (
+    WORKSPACE_ROOT / "ml" / "artifacts" / "competition_misconception_classifier.joblib"
+)
 CONCEPT_MAPPINGS_PATH = WORKSPACE_ROOT / "curriculum" / "mappings" / "international-concepts.json"
 
 
@@ -174,6 +192,8 @@ class MisconceptionPredictionRequest(BaseModel):
     question_id: str
     expected_answer: str
     student_response: str
+    question_prompt: str | None = Field(default=None, max_length=1000)
+    student_work: str | None = Field(default=None, max_length=4000)
 
 
 class MisconceptionPredictionResponse(BaseModel):
@@ -182,6 +202,20 @@ class MisconceptionPredictionResponse(BaseModel):
     uncertainty_status: Literal["low_uncertainty", "uncertain", "insufficient_evidence"]
     relevant_evidence: list[str]
     suggested_next_diagnostic_step: str
+    model_status: Literal["experimental_synthetic", "unavailable"] = "unavailable"
+
+
+class CompetitionClassifierRequest(BaseModel):
+    grade: str = Field(min_length=1, max_length=64)
+    topic_name: str = Field(min_length=1, max_length=160)
+    question_text: str = Field(min_length=1, max_length=4000)
+    transcription_steps: str = Field(min_length=1, max_length=4000)
+
+
+class CompetitionClassifierResponse(BaseModel):
+    predicted_root_code: str
+    status: Literal["experimental_unverified_labels"]
+    notice: str
 
 
 class TutorRequest(BaseModel):
@@ -417,8 +451,24 @@ class InterventionStatusRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     validate_secret_configuration()
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
     yield
+
+
+def initialize_database() -> None:
+    Base.metadata.create_all(bind=engine)
+    prediction_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("misconception_predictions")
+    }
+    if "model_status" not in prediction_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE misconception_predictions "
+                    "ADD COLUMN model_status VARCHAR(40)"
+                )
+            )
 
 
 app = FastAPI(
@@ -429,7 +479,7 @@ app = FastAPI(
 )
 
 
-Base.metadata.create_all(bind=engine)
+initialize_database()
 
 app.add_middleware(
     CORSMiddleware,
@@ -1233,7 +1283,7 @@ def predict_misconception(
     evidence_question_ids = {attempt.question_id for attempt in user_attempts}
     if len(user_attempts) >= 3 and len(evidence_question_ids) >= 2:
         evidence_quality = "high"
-    elif len(user_attempts) >= 2:
+    elif len(user_attempts) >= 2 and len(evidence_question_ids) >= 2:
         evidence_quality = "medium"
     else:
         evidence_quality = "low"
@@ -1249,6 +1299,7 @@ def predict_misconception(
                 predicted_category=prediction.predicted_category,
                 confidence=prediction.confidence,
                 uncertainty_status=prediction.uncertainty_status,
+                model_status=prediction.model_status,
                 evidence_count=len(user_attempts),
             )
         )
@@ -1261,20 +1312,20 @@ def predict_misconception(
             confidence=0.0,
             uncertainty_status="insufficient_evidence",
             relevant_evidence=[
-                "Only one incorrect response was observed.",
-                "The prototype classifier requires repeated or prerequisite evidence.",
+                "The classifier requires incorrect attempts on at least two distinct questions.",
+                "Repeated attempts on one question are not independent evidence.",
             ],
             suggested_next_diagnostic_step=(
                 "Ask one prerequisite question and compare the response pattern."
             ),
         ))
-    if not MODEL_PATH.exists():
+    if not SETFIT_MODEL_PATH.is_dir():
         return persist(MisconceptionPredictionResponse(
             predicted_category="insufficient evidence",
             confidence=0.0,
             uncertainty_status="insufficient_evidence",
             relevant_evidence=[
-                "The misconception classifier artifact is not available.",
+                "The SetFit misconception model has not been trained or installed.",
                 "No classification should be inferred from this response alone.",
             ],
             suggested_next_diagnostic_step=(
@@ -1283,22 +1334,6 @@ def predict_misconception(
         ))
 
     try:
-        artifact = joblib.load(MODEL_PATH)
-        pipeline = artifact["pipeline"]
-        attempt_count = (
-            db.query(AssessmentAttempt)
-            .filter(
-                AssessmentAttempt.user_id == current_user.id,
-                AssessmentAttempt.concept_id == request.topic,
-            )
-            .count()
-        )
-        from .ocr.verification import error_hypotheses
-
-        hypotheses = error_hypotheses(
-            request.expected_answer,
-            request.student_response,
-        )
         topic_lower = request.topic.lower()
         operation_pattern = (
             "add_fractions"
@@ -1307,53 +1342,121 @@ def predict_misconception(
             if "equation" in topic_lower or "linear" in topic_lower
             else "general_math"
         )
-        features = pd.DataFrame(
-            [
-                {
-                    "educational_level": request.educational_level,
-                    "curriculum_profile": request.curriculum_profile,
-                    "topic": request.topic,
-                    "question_id": request.question_id,
-                    "expected_answer": request.expected_answer,
-                    "student_response": request.student_response,
-                    "operation_pattern": operation_pattern,
-                    "question_template": re.sub(r"\d+", "N", request.question_id),
-                    "step_index": attempt_count + 1,
-                    "ocr_hypothesis": ",".join(hypotheses),
-                }
-            ]
+        question_prompt = request.question_prompt
+        if not question_prompt:
+            question = next(
+                (
+                    item
+                    for item in load_questions()
+                    if item["id"] == request.question_id
+                ),
+                None,
+            )
+            question_prompt = question["prompt"] if question else None
+        model_text = build_setfit_text(
+            {
+                **request.model_dump(),
+                "question_prompt": question_prompt,
+                "operation_pattern": operation_pattern,
+            }
         )
-        probabilities = pipeline.predict_proba(features)[0]
-        index = probabilities.argmax()
-        confidence = float(probabilities[index])
-        category = str(pipeline.classes_[index])
-    except (OSError, KeyError, ValueError):
+        category, confidence, score_margin = predict_setfit_misconception(
+            str(SETFIT_MODEL_PATH),
+            model_text,
+        )
+    except (FileNotFoundError, ImportError, OSError, ValueError):
         return persist(MisconceptionPredictionResponse(
             predicted_category="insufficient evidence",
             confidence=0.0,
             uncertainty_status="insufficient_evidence",
-            relevant_evidence=["The trained classifier could not process this request."],
+            relevant_evidence=["The experimental SetFit classifier could not process this request."],
             suggested_next_diagnostic_step=(
                 "Retry with a reviewed question and collect another attempt."
             ),
         ))
 
-    uncertain = confidence < 0.45
+    if (
+        confidence < SETFIT_MIN_TOP_SCORE
+        or score_margin < SETFIT_MIN_SCORE_MARGIN
+    ):
+        return persist(MisconceptionPredictionResponse(
+            predicted_category="undetermined",
+            confidence=confidence,
+            uncertainty_status="uncertain",
+            relevant_evidence=[
+                "The model abstained because its top score or separation from the next class did not meet the conservative heuristic.",
+                f"Uncalibrated top score: {confidence:.3f}; score margin: {score_margin:.3f}.",
+                "This experimental classifier has no teacher-reviewed learner data, so its score is not a calibrated probability.",
+            ] + (
+                ["No step-by-step student work was supplied; a final-answer-only response limits the evidence."]
+                if not request.student_work
+                else []
+            ),
+            suggested_next_diagnostic_step=(
+                "Ask the learner to show their working and have an educator review the response before assigning a misconception."
+            ),
+            model_status="experimental_synthetic",
+        ))
+
     return persist(MisconceptionPredictionResponse(
-        predicted_category="insufficient evidence" if uncertain else category,
+        predicted_category=category,
         confidence=confidence,
-        uncertainty_status="uncertain" if uncertain else "low_uncertainty",
+        uncertainty_status="uncertain",
         relevant_evidence=[
             f"The incorrect response was {request.student_response}.",
             f"The expected response was {request.expected_answer}.",
             f"Evidence quality was computed as {evidence_quality} from this learner's attempt history.",
-        ],
-        suggested_next_diagnostic_step=(
-            "Ask a closely related prerequisite question before treating this as a confirmed misconception."
-            if uncertain
-            else "Compare this prediction with at least one additional attempt and then recommend a targeted review."
+            "Experimental SetFit model trained only on synthetic examples; its score is uncalibrated and not validated on learners.",
+        ] + (
+            ["No step-by-step student work was supplied; a final-answer-only response limits the evidence."]
+            if not request.student_work
+            else []
         ),
+        suggested_next_diagnostic_step=(
+            "Ask a closely related prerequisite question and have an educator review this experimental prediction."
+        ),
+        model_status="experimental_synthetic",
     ))
+
+
+@app.post(
+    "/api/v1/teacher/experiments/competition-classifier/predict",
+    response_model=CompetitionClassifierResponse,
+)
+def preview_competition_classifier(
+    request: CompetitionClassifierRequest,
+    current_user: User = Depends(get_current_user),
+) -> CompetitionClassifierResponse:
+    if current_user.role != "teacher":
+        raise HTTPException(status_code=403, detail="Teacher role required.")
+    if not COMPETITION_MODEL_PATH.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="The separate competition classifier artifact is unavailable.",
+        )
+
+    try:
+        artifact = joblib.load(COMPETITION_MODEL_PATH)
+        if not isinstance(artifact, dict) or artifact.get("target") != "root_code":
+            raise ValueError("The competition model artifact has an unexpected target.")
+        pipeline = artifact["pipeline"]
+        predictions = pipeline.predict([build_model_text(request.model_dump())])
+        if len(predictions) != 1 or not str(predictions[0]).strip():
+            raise ValueError("The competition model did not return one root code.")
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The separate competition classifier artifact could not process this request.",
+        ) from exc
+
+    return CompetitionClassifierResponse(
+        predicted_root_code=str(predictions[0]),
+        status="experimental_unverified_labels",
+        notice=(
+            "Experimental preview only. Competition labels have not been independently "
+            "verified; this result is not persisted or used by MathMitra's live diagnosis."
+        ),
+    )
 
 
 @app.get(
@@ -1600,10 +1703,15 @@ async def scan_uploaded_solution(
         lines = scan_lines(image_bytes, provider)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.ConnectError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+        ) from exc
     except (httpx.HTTPError, ValueError):
         raise HTTPException(
             status_code=502,
-            detail="The configured OCR provider could not process this image.",
+            detail="The UniMERNet OCR service could not process this image.",
         )
     return OCRScanResponse(
         lines=[
@@ -1692,10 +1800,15 @@ async def scan_uploaded_solution_batch(
             )
         try:
             lines = scan_lines(image_bytes, provider)
+        except httpx.ConnectError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+            ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"OCR could not process page {page_index}.",
+                detail=f"UniMERNet could not process page {page_index}.",
             ) from exc
         for line in lines:
             all_lines.append(
@@ -1986,6 +2099,7 @@ def answer_assessment(
         present_ids = {
             item["question_id"] for item in queue
         } | set(asked)
+        prerequisite_queue = []
         if current_depth < maximum_depth:
             for prerequisite_id in concept.get("prerequisites", []):
                 prerequisite_questions = [
@@ -1995,13 +2109,14 @@ def answer_assessment(
                     and item["id"] not in present_ids
                 ]
                 if prerequisite_questions:
-                    queue.append(
+                    prerequisite_queue.append(
                         {
                             "question_id": prerequisite_questions[0]["id"],
                             "depth": current_depth + 1,
                         }
                     )
                     present_ids.add(prerequisite_questions[0]["id"])
+        queue = prerequisite_queue + queue
 
     complete = not queue
     session.question_queue = json.dumps(queue)

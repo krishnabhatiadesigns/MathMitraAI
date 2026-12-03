@@ -17,19 +17,12 @@ from sklearn.svm import LinearSVC
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from ml.competition_features import build_model_text
+
 ARCHIVE_PATH = Path.home() / "Downloads" / "competition_data_v2.zip"
 ARTIFACT_DIR = ROOT / "ml" / "artifacts"
 TARGET = "root_code"
 GROUP = "question_id"
-
-
-def build_model_text(row: dict[str, str]) -> str:
-    return (
-        f"grade {row.get('grade', '')} "
-        f"topic {row.get('topic_name', '')} "
-        f"question {row.get('question_text', '')} "
-        f"student work {row.get('transcription_steps', '')}"
-    )
 
 
 def build_model() -> Pipeline:

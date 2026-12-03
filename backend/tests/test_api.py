@@ -4,6 +4,7 @@ import io
 from uuid import uuid4
 import cv2
 import numpy as np
+from sqlalchemy import create_engine, inspect, text
 
 from backend.app.database import SessionLocal
 from backend.app.models import AssessmentAttempt, MisconceptionPrediction
@@ -12,6 +13,52 @@ from backend.app.main import app, load_questions, verify_question_answer
 
 
 client = TestClient(app)
+
+
+def test_initialize_database_migrates_existing_prediction_table(monkeypatch, tmp_path) -> None:
+    legacy_engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with legacy_engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE misconception_predictions ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "student_id VARCHAR(36) NOT NULL, "
+                "question_id VARCHAR(100) NOT NULL, "
+                "response TEXT NOT NULL, "
+                "predicted_category VARCHAR(100) NOT NULL, "
+                "confidence FLOAT NOT NULL, "
+                "uncertainty_status VARCHAR(40) NOT NULL, "
+                "evidence_count INTEGER NOT NULL, "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO misconception_predictions "
+                "(id, student_id, question_id, response, predicted_category, "
+                "confidence, uncertainty_status, evidence_count, created_at) "
+                "VALUES ('legacy-id', 'student-id', 'q1', 'answer', 'unknown', "
+                "0, 'insufficient_evidence', 1, CURRENT_TIMESTAMP)"
+            )
+        )
+
+    monkeypatch.setattr(main_module, "engine", legacy_engine)
+    main_module.initialize_database()
+
+    columns = {
+        column["name"]: column
+        for column in inspect(legacy_engine).get_columns("misconception_predictions")
+    }
+    assert columns["model_status"]["nullable"] is True
+    with legacy_engine.connect() as connection:
+        row = connection.execute(
+            text(
+                "SELECT id, model_status FROM misconception_predictions "
+                "WHERE id = 'legacy-id'"
+            )
+        ).one()
+    assert row == ("legacy-id", None)
+    legacy_engine.dispose()
 
 
 def create_auth_headers(email: str, role: str = "student") -> dict[str, str]:
@@ -90,6 +137,10 @@ def test_adaptive_assessment_returns_result_and_explanation() -> None:
     assert answered.status_code == 200
     assert answered.json()["correct"] is False
     assert answered.json()["explanation"]
+    assert answered.json()["question"]["concept_id"] in {
+        "fractions-understanding",
+        "equivalent-fractions",
+    }
 
     while not answered.json()["complete"]:
         next_question = answered.json()["question"]
@@ -153,6 +204,14 @@ def test_production_secret_must_be_configured(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="MATHMITRA_SECRET_KEY"):
         validate_secret_configuration()
+
+
+def test_empty_development_secret_uses_local_fallback(monkeypatch) -> None:
+    from backend.app.auth import validate_secret_configuration
+
+    monkeypatch.setenv("MATHMITRA_ENV", "development")
+    monkeypatch.setenv("MATHMITRA_SECRET_KEY", "")
+    validate_secret_configuration()
 
 
 def test_registration_login_and_dashboard_history() -> None:
@@ -246,6 +305,7 @@ def test_misconception_prediction_requires_evidence() -> None:
     )
     assert response.status_code == 200
     assert response.json()["uncertainty_status"] == "insufficient_evidence"
+    assert response.json()["model_status"] == "unavailable"
     assert "prerequisite" in response.json()["suggested_next_diagnostic_step"].lower()
     user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
     with SessionLocal() as db:
@@ -260,6 +320,57 @@ def test_misconception_prediction_requires_evidence() -> None:
         )
     assert prediction is not None
     assert prediction.uncertainty_status == "insufficient_evidence"
+    assert prediction.model_status == "unavailable"
+
+
+def test_misconception_prediction_requires_distinct_question_evidence(
+    monkeypatch,
+) -> None:
+    headers = create_auth_headers(f"prediction-repeat-{uuid4()}@example.test")
+    user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    with SessionLocal() as db:
+        for response_value in ("1/6", "1/9"):
+            db.add(
+                AssessmentAttempt(
+                    session_id=f"synthetic-test-{uuid4()}",
+                    user_id=user_id,
+                    question_id="frac-004",
+                    concept_id="adding-unlike-fractions",
+                    response=response_value,
+                    correct=False,
+                    time_taken_ms=1000,
+                    confidence_before=3,
+                    error_category="adds_across_both_terms",
+                    difficulty="application",
+                    is_prerequisite=False,
+                )
+            )
+        db.commit()
+
+    def fail_if_classified(*_args, **_kwargs):
+        raise AssertionError("The classifier must not use repeated same-question evidence.")
+
+    monkeypatch.setattr(
+        main_module,
+        "predict_setfit_misconception",
+        fail_if_classified,
+    )
+    response = client.post(
+        "/api/v1/diagnostics/predict",
+        headers=headers,
+        json={
+            "educational_level": "middle",
+            "curriculum_profile": "in-ncert-cbse",
+            "topic": "adding-unlike-fractions",
+            "question_id": "frac-004",
+            "expected_answer": "3/4",
+            "student_response": "1/6",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["uncertainty_status"] == "insufficient_evidence"
+    assert "distinct questions" in " ".join(response.json()["relevant_evidence"])
 
 
 def test_misconception_prediction_handles_correct_answer() -> None:
@@ -279,7 +390,10 @@ def test_misconception_prediction_handles_correct_answer() -> None:
     assert response.status_code == 422
 
 
-def test_misconception_prediction_uses_engineered_features_and_persists() -> None:
+def test_setfit_misconception_prediction_uses_repeated_attempts_and_persists(
+    monkeypatch,
+    tmp_path,
+) -> None:
     headers = create_auth_headers(f"prediction-evidence-{uuid4()}@example.test")
     user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
     with SessionLocal() as db:
@@ -304,6 +418,93 @@ def test_misconception_prediction_uses_engineered_features_and_persists() -> Non
                 )
             )
         db.commit()
+    model_path = tmp_path / "setfit-model"
+    model_path.mkdir()
+    monkeypatch.setattr(main_module, "SETFIT_MODEL_PATH", model_path)
+    observed: list[tuple[str, str]] = []
+
+    def fake_predict(model_path: str, text: str) -> tuple[str, float, float]:
+        observed.append((model_path, text))
+        return "incorrect mathematical operation", 0.81, 0.52
+
+    monkeypatch.setattr(main_module, "predict_setfit_misconception", fake_predict)
+
+    response = client.post(
+        "/api/v1/diagnostics/predict",
+        headers=headers,
+        json={
+            "educational_level": "middle",
+            "curriculum_profile": "in-ncert-cbse",
+            "topic": "adding-unlike-fractions",
+            "question_id": "frac-004",
+            "expected_answer": "3/4",
+            "student_response": "1/6",
+            "question_prompt": "Add 1/2 and 1/4.",
+            "student_work": "1+1 / 2+4 = 2/6",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["uncertainty_status"] == "uncertain"
+    assert response.json()["model_status"] == "experimental_synthetic"
+    assert response.json()["predicted_category"] == "incorrect mathematical operation"
+    assert "uncalibrated" in response.json()["relevant_evidence"][-1]
+    assert len(observed) == 1
+    assert observed[0][0] == str(model_path)
+    assert "Student response: 1/6." in observed[0][1]
+    assert "Question: Add 1/2 and 1/4." in observed[0][1]
+    assert "Student work: 1+1 / 2+4 = 2/6." in observed[0][1]
+    with SessionLocal() as db:
+        prediction = (
+            db.query(MisconceptionPrediction)
+            .filter(
+                MisconceptionPrediction.student_id == user_id,
+                MisconceptionPrediction.question_id == "frac-004",
+            )
+            .first()
+        )
+    assert prediction is not None
+    assert prediction.evidence_count == 3
+    assert prediction.model_status == "experimental_synthetic"
+
+
+def test_misconception_prediction_abstains_on_low_or_ambiguous_scores(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    headers = create_auth_headers(f"prediction-abstain-{uuid4()}@example.test")
+    user_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    with SessionLocal() as db:
+        for question_id, response_value in (
+            ("frac-004", "1/6"),
+            ("frac-005", "1/9"),
+        ):
+            db.add(
+                AssessmentAttempt(
+                    session_id=f"synthetic-test-{uuid4()}",
+                    user_id=user_id,
+                    question_id=question_id,
+                    concept_id="adding-unlike-fractions",
+                    response=response_value,
+                    correct=False,
+                    time_taken_ms=1000,
+                    confidence_before=4,
+                    error_category="adds_across_both_terms",
+                    difficulty="application",
+                    is_prerequisite=False,
+                )
+            )
+        db.commit()
+    model_path = tmp_path / "setfit-model"
+    model_path.mkdir()
+    monkeypatch.setattr(main_module, "SETFIT_MODEL_PATH", model_path)
+    observed_texts: list[str] = []
+
+    def fake_predict(_model_path: str, text: str) -> tuple[str, float, float]:
+        observed_texts.append(text)
+        return "incorrect mathematical operation", 0.52, 0.04
+
+    monkeypatch.setattr(main_module, "predict_setfit_misconception", fake_predict)
+
     response = client.post(
         "/api/v1/diagnostics/predict",
         headers=headers,
@@ -316,19 +517,16 @@ def test_misconception_prediction_uses_engineered_features_and_persists() -> Non
             "student_response": "1/6",
         },
     )
+
     assert response.status_code == 200
-    assert response.json()["uncertainty_status"] in ("uncertain", "low_uncertainty")
-    with SessionLocal() as db:
-        prediction = (
-            db.query(MisconceptionPrediction)
-            .filter(
-                MisconceptionPrediction.student_id == user_id,
-                MisconceptionPrediction.question_id == "frac-004",
-            )
-            .first()
-        )
-    assert prediction is not None
-    assert prediction.evidence_count == 3
+    result = response.json()
+    assert result["predicted_category"] == "undetermined"
+    assert result["uncertainty_status"] == "uncertain"
+    assert result["model_status"] == "experimental_synthetic"
+    assert "abstained" in " ".join(result["relevant_evidence"])
+    assert "show their working" in result["suggested_next_diagnostic_step"]
+    assert "Question: Find 1/4 + 1/2." in observed_texts[0]
+    assert "final-answer-only" in " ".join(result["relevant_evidence"])
 
 
 def test_misconception_model_returns_uncertainty_status() -> None:
@@ -347,6 +545,126 @@ def test_misconception_model_returns_uncertainty_status() -> None:
     )
     assert response.status_code == 200
     assert response.json()["uncertainty_status"] == "insufficient_evidence"
+
+
+def test_competition_classifier_preview_is_teacher_only() -> None:
+    headers = create_auth_headers("competition-preview-student@example.test")
+    response = client.post(
+        "/api/v1/teacher/experiments/competition-classifier/predict",
+        headers=headers,
+        json={
+            "grade": "8",
+            "topic_name": "Fractions",
+            "question_text": "Add the fractions.",
+            "transcription_steps": "The student added both numerators and denominators.",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_teacher_competition_preview_uses_separate_model_without_persisting(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    headers = create_auth_headers(
+        "competition-preview-teacher@example.test",
+        role="teacher",
+    )
+    model_path = tmp_path / "competition-model.joblib"
+    model_path.write_bytes(b"test artifact placeholder")
+    monkeypatch.setattr(main_module, "COMPETITION_MODEL_PATH", model_path)
+    observed_texts: list[str] = []
+
+    class FakePipeline:
+        def predict(self, texts: list[str]) -> list[str]:
+            observed_texts.extend(texts)
+            return ["FRA-01"]
+
+    monkeypatch.setattr(
+        main_module.joblib,
+        "load",
+        lambda _path: {"target": "root_code", "pipeline": FakePipeline()},
+    )
+    request_data = {
+        "grade": "8",
+        "topic_name": "Fractions",
+        "question_text": "Add the fractions.",
+        "transcription_steps": "The student added both numerators and denominators.",
+    }
+
+    response = client.post(
+        "/api/v1/teacher/experiments/competition-classifier/predict",
+        headers=headers,
+        json=request_data,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["predicted_root_code"] == "FRA-01"
+    assert response.json()["status"] == "experimental_unverified_labels"
+    assert "not persisted" in response.json()["notice"]
+    assert observed_texts == [
+        "grade 8 topic Fractions question Add the fractions. "
+        "student work The student added both numerators and denominators."
+    ]
+
+
+def test_teacher_competition_preview_reports_missing_model(monkeypatch, tmp_path) -> None:
+    headers = create_auth_headers(
+        "competition-preview-missing-teacher@example.test",
+        role="teacher",
+    )
+    monkeypatch.setattr(
+        main_module,
+        "COMPETITION_MODEL_PATH",
+        tmp_path / "missing-competition-model.joblib",
+    )
+
+    response = client.post(
+        "/api/v1/teacher/experiments/competition-classifier/predict",
+        headers=headers,
+        json={
+            "grade": "8",
+            "topic_name": "Fractions",
+            "question_text": "Add the fractions.",
+            "transcription_steps": "The student added both numerators and denominators.",
+        },
+    )
+
+    assert response.status_code == 503
+    assert "artifact is unavailable" in response.json()["detail"]
+
+
+def test_teacher_competition_preview_rejects_another_classifier_artifact(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    headers = create_auth_headers(
+        "competition-preview-wrong-model-teacher@example.test",
+        role="teacher",
+    )
+    model_path = tmp_path / "wrong-target-model.joblib"
+    model_path.write_bytes(b"test artifact placeholder")
+    monkeypatch.setattr(main_module, "COMPETITION_MODEL_PATH", model_path)
+    monkeypatch.setattr(
+        main_module.joblib,
+        "load",
+        lambda _path: {"target": "synthetic_category", "pipeline": object()},
+    )
+
+    response = client.post(
+        "/api/v1/teacher/experiments/competition-classifier/predict",
+        headers=headers,
+        json={
+            "grade": "8",
+            "topic_name": "Fractions",
+            "question_text": "Add the fractions.",
+            "transcription_steps": "The student added both numerators and denominators.",
+        },
+    )
+
+    assert response.status_code == 503
+    assert "could not process" in response.json()["detail"]
 
 
 def test_tutor_uses_reviewed_fallback_when_groq_is_unconfigured(monkeypatch) -> None:
@@ -406,6 +724,20 @@ def test_confidence_and_bug_bank_updates_from_attempts() -> None:
     assert first.json()["confidence_pattern"] == "confident_wrong"
 
     next_question = first.json()["question"]
+    question_map = {question["id"]: question for question in load_questions()}
+    while next_question["concept_id"] != "adding-unlike-fractions":
+        follow_up = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": started["assessment_id"],
+                "question_id": next_question["id"],
+                "response": question_map[next_question["id"]]["answer"],
+                "confidence_before": 3,
+            },
+        )
+        assert follow_up.status_code == 200
+        next_question = follow_up.json()["question"]
     second = client.post(
         "/api/v1/assessments/answer",
         headers=headers,
@@ -654,6 +986,36 @@ def test_ocr_scan_returns_per_line_transcription_and_bbox(monkeypatch) -> None:
     assert line["confirmed"] is False
     assert line["bbox"]["width"] > 0
     assert line["bbox"]["height"] > 0
+
+
+def test_ocr_scan_reports_unavailable_unimernet_service(monkeypatch) -> None:
+    headers = create_auth_headers("ocr-service-unavailable@example.test")
+    image = np.full((300, 800, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "x+1", (150, 150), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
+    encoded, buffer = cv2.imencode(".png", image)
+    assert encoded
+
+    class UnavailableOCRProvider:
+        def recognize_line(self, line_image: np.ndarray) -> tuple[str, None]:
+            raise httpx.ConnectError(
+                "connection refused",
+                request=httpx.Request("POST", "http://127.0.0.1:8001/recognize"),
+            )
+
+    monkeypatch.setattr(
+        main_module,
+        "get_ocr_provider",
+        lambda: UnavailableOCRProvider(),
+    )
+
+    response = client.post(
+        "/api/v1/ocr/scan",
+        headers=headers,
+        files={"file": ("solution.png", buffer.tobytes(), "image/png")},
+    )
+
+    assert response.status_code == 503
+    assert "Start the local OCR service" in response.json()["detail"]
 
 
 def test_step_verification_is_conservative_and_reports_first_invalid() -> None:

@@ -118,6 +118,7 @@ class MisconceptionPrediction(Base):
     predicted_category: Mapped[str] = mapped_column(String(100))
     confidence: Mapped[float] = mapped_column(Float)
     uncertainty_status: Mapped[str] = mapped_column(String(40))
+    model_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
     evidence_count: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 

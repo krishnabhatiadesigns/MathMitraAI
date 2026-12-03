@@ -9,6 +9,7 @@ type CurriculumProfile = {
   name: string;
   region: string;
   status: "prototype" | "planned";
+  levels: string[];
 };
 
 type ProfilesResponse = {
@@ -148,6 +149,14 @@ type VerifiedLine = {
   error_hypotheses: string[];
 };
 
+const EDUCATIONAL_LEVEL_LABELS: Record<string, string> = {
+  primary: "Primary (Classes 1-5)",
+  middle: "Middle school (Classes 6-8)",
+  secondary: "Secondary (Classes 9-10)",
+  senior_secondary: "Senior secondary (Classes 11-12)",
+  undergraduate: "Undergraduate (custom pathway)",
+};
+
 export default function HomePage() {
   const [profiles, setProfiles] = useState<CurriculumProfile[]>([]);
   const [concepts, setConcepts] = useState<Concept[]>([]);
@@ -171,6 +180,10 @@ export default function HomePage() {
     () => localStorage.getItem("mathmitra_token") ?? "",
   );
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authRole, setAuthRole] = useState<"student" | "teacher">("student");
+  const [authCurriculumProfileId, setAuthCurriculumProfileId] =
+    useState("in-ncert-cbse");
+  const [authEducationalLevel, setAuthEducationalLevel] = useState("middle");
   const [authOpen, setAuthOpen] = useState(false);
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
@@ -187,6 +200,8 @@ export default function HomePage() {
   const [selectedTopic, setSelectedTopic] = useState("adding-unlike-fractions");
   const [demoStudent, setDemoStudent] = useState<DemoStudent | null>(null);
   const [demoTeacher, setDemoTeacher] = useState<DemoTeacher | null>(null);
+  const [demoNotice, setDemoNotice] = useState("");
+  const [demoResetting, setDemoResetting] = useState(false);
   const [teacherDashboard, setTeacherDashboard] =
     useState<TeacherDashboard | null>(null);
   const [videoRecommendations, setVideoRecommendations] =
@@ -206,6 +221,12 @@ export default function HomePage() {
   const [ocrRotation, setOcrRotation] = useState(0);
   const [ocrBrightness, setOcrBrightness] = useState(100);
   const [ocrCrop, setOcrCrop] = useState(0);
+  const registrationProfiles = profiles.filter(
+    (profile) => profile.status === "prototype",
+  );
+  const selectedRegistrationProfile = registrationProfiles.find(
+    (profile) => profile.id === authCurriculumProfileId,
+  );
 
   useEffect(() => {
     let active = true;
@@ -343,7 +364,9 @@ export default function HomePage() {
               name: authName,
               email: authEmail,
               password: authPassword,
-              role: "student",
+              role: authRole,
+              curriculum_profile_id: authCurriculumProfileId,
+              educational_level: authEducationalLevel,
             }
           : { email: authEmail, password: authPassword };
       const response = await fetch(
@@ -382,12 +405,39 @@ export default function HomePage() {
   }
 
   async function resetDemo() {
-    await fetch("/api/v1/demo/reset", { method: "POST" });
-    setAssessmentResult(null);
-    setAssessmentFeedback("");
-    setAssessmentQuestion(null);
-    setSelectedAssessmentAnswer("");
-    setAssessmentConfidence(null);
+    setDemoResetting(true);
+    setDemoNotice("");
+    try {
+      const resetResponse = await fetch("/api/v1/demo/reset", { method: "POST" });
+      if (!resetResponse.ok) throw new Error("Unable to reset demo progress.");
+      const [studentResponse, teacherResponse] = await Promise.all([
+        fetch("/api/v1/demo/student"),
+        fetch("/api/v1/demo/teacher"),
+      ]);
+      if (!studentResponse.ok || !teacherResponse.ok) {
+        throw new Error("Demo summaries could not be reloaded.");
+      }
+      const [student, teacher] = await Promise.all([
+        studentResponse.json() as Promise<DemoStudent>,
+        teacherResponse.json() as Promise<DemoTeacher>,
+      ]);
+      setDemoStudent(student);
+      setDemoTeacher(teacher);
+      setAssessmentId("");
+      setAssessmentOwnerToken("");
+      setAssessmentResult(null);
+      setAssessmentFeedback("");
+      setAssessmentQuestion(null);
+      setSelectedAssessmentAnswer("");
+      setAssessmentConfidence(null);
+      setDemoNotice("Sample data restored. Saved assessment records were not deleted.");
+    } catch (error) {
+      setDemoNotice(
+        error instanceof Error ? error.message : "Unable to reset demo progress.",
+      );
+    } finally {
+      setDemoResetting(false);
+    }
   }
 
   async function startAssessment() {
@@ -822,15 +872,76 @@ export default function HomePage() {
           </div>
           <form className="auth-form" onSubmit={(event) => void submitAuth(event)}>
             {authMode === "register" && (
-              <label>
-                Name
-                <input
-                  value={authName}
-                  onChange={(event) => setAuthName(event.target.value)}
-                  required
-                  autoComplete="name"
-                />
-              </label>
+              <>
+                <label>
+                  Name
+                  <input
+                    value={authName}
+                    onChange={(event) => setAuthName(event.target.value)}
+                    required
+                    autoComplete="name"
+                  />
+                </label>
+                <label>
+                  Account type
+                  <select
+                    value={authRole}
+                    onChange={(event) => {
+                      const role = event.target.value;
+                      if (role === "student" || role === "teacher") {
+                        setAuthRole(role);
+                      }
+                    }}
+                  >
+                    <option value="student">Student</option>
+                    <option value="teacher">Teacher</option>
+                  </select>
+                </label>
+                <label>
+                  Curriculum profile
+                  <select
+                    value={authCurriculumProfileId}
+                    disabled={registrationProfiles.length === 0}
+                    onChange={(event) => {
+                      const profileId = event.target.value;
+                      const profile = registrationProfiles.find(
+                        (candidate) => candidate.id === profileId,
+                      );
+                      if (profile) {
+                        setAuthCurriculumProfileId(profile.id);
+                        if (profile.levels[0]) {
+                          setAuthEducationalLevel(profile.levels[0]);
+                        }
+                      }
+                    }}
+                  >
+                    {registrationProfiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Educational stage
+                  <select
+                    value={authEducationalLevel}
+                    disabled={!selectedRegistrationProfile}
+                    onChange={(event) => {
+                      const level = event.target.value;
+                      if (selectedRegistrationProfile?.levels.includes(level)) {
+                        setAuthEducationalLevel(level);
+                      }
+                    }}
+                  >
+                    {selectedRegistrationProfile?.levels.map((level) => (
+                      <option key={level} value={level}>
+                        {EDUCATIONAL_LEVEL_LABELS[level] ?? level}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
             )}
             <label>
               Email
@@ -1486,9 +1597,10 @@ export default function HomePage() {
               </strong>
             </article>
           </div>
-          <button className="reset-button demo-reset" type="button" onClick={() => void resetDemo()}>
-            Reset demo progress
+          <button className="reset-button demo-reset" type="button" onClick={() => void resetDemo()} disabled={demoResetting}>
+            {demoResetting ? "Resetting demo..." : "Reset demo progress"}
           </button>
+          {demoNotice && <p className="notice" role="status">{demoNotice}</p>}
         </section>
       )}
 

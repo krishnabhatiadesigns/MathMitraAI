@@ -2,7 +2,7 @@
 
 ## Actual automated results
 
-The current suite contains 39 passing tests for health, assessment, authentication,
+The current backend suite contains 40 passing tests for health, assessment, authentication,
 persistence, role authorization, misconception diagnostics, tutor fallback,
 practice, learning paths, demo data, video honesty, algebra content, class
 management, international mappings, teacher intervention protection,
@@ -23,6 +23,7 @@ The current suite validates:
 - Health and curriculum endpoints.
 - Concept prerequisite relationships.
 - Adaptive assessment answers and explanations.
+- Incorrect target answers prioritize prerequisite questions before returning to the target sequence.
 - Registration, login, profile access, and assessment persistence.
 - Protected-route authentication.
 - Misconception uncertainty and correct-answer handling.
@@ -35,7 +36,8 @@ The current suite validates:
 - Teacher class progress and independently checked worksheet answer keys.
 - Question count, unique IDs, answer choices, and misconception tags.
 
-The frontend is validated with:
+The frontend currently has two component tests, including no-login demo reset
+and its explicit retention notice. It is also validated with:
 
 ```powers
 cd frontend
@@ -48,28 +50,42 @@ cd frontend
 npm test
 ```
 
-## Synthetic ML evaluation
+## Misconception model status
 
-Actual held-out evaluation stored in `ml/artifacts/misconception_evaluation.json`:
+The active diagnostic API uses SetFit with the free Apache-2.0
+`sentence-transformers/all-MiniLM-L6-v2` backbone. The model has not been
+trained in this workspace. The available training data contains only 23
+synthetic rows and zero teacher-reviewed learner examples. Run
+`ml/training/setfit_misconception_training_colab.ipynb` in Colab to produce a
+small question-grouped exploratory evaluation; its four-row holdout cannot
+support real-student accuracy claims.
 
-| Model | Accuracy | Macro precision | Macro recall | Macro F1 |
-|---|---:|---:|---:|---:|
-| Decision Tree | 33.33% | 25.00% | 33.33% | 27.78% |
-| Random Forest | 33.33% | 17.86% | 28.57% | 20.00% |
-
-These numbers are from a grouped holdout of six synthetic rows. There are zero
-real teacher-labeled rows. They are not evidence of real student performance
-or clinical/educational validity; see the model card and JSON evaluation
-artifact for per-class metrics and limitations.
+Focused tests also cover enriched problem/work context, conservative
+abstention for weak or ambiguous scores, teacher-review provenance checks, and
+learner/question leakage prevention in the comparison folds. The
+`ml/training/benchmark_setfit_backbones.py` workflow compares two free
+Apache-2.0 sentence encoders and two training presets only after sufficient
+teacher-reviewed data is available; it intentionally fails on the current
+empty reviewed-data template.
 
 ## OCR evaluation
 
-Line-level exact match on a real handwritten set is **not measured**; no
-human-transcribed evaluation set is currently available. Run
-`python backend\evaluate_ocr.py` to see this status, or provide a JSONL manifest
-with real handwritten samples (`source`, `image_path`, and `expected_lines`) to
-evaluate a configured OCR provider. Synthetic/generated images are not an
-acceptable substitute for the real handwritten evaluation set.
+UniMERNet was evaluated in Colab on a balanced 100-formula sample from the
+prepared CROHME and MathWriting validation data:
+
+| Source | Normalized exact match | CER |
+|---|---:|---:|
+| CROHME (50) | 16/50 (32%) | 0.3962 |
+| MathWriting (50) | 5/50 (10%) | 0.5606 |
+| Overall (100) | 21/100 (21%) | 0.4802 |
+
+This is a small, preselected sample, not a representative benchmark or a
+production-readiness result. UniMERNet provides no calibrated confidence
+score, so keep transcription confirmation enabled. Run
+`python backend\evaluate_ocr.py` with a JSONL manifest (`source`, `image_path`,
+and `expected_lines`) to evaluate the configured local UniMERNet service on
+additional labeled samples. Generated images are not a substitute for
+handwritten evaluation data.
 
 ## Manual verification still required
 

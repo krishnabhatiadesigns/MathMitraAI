@@ -1,10 +1,11 @@
-# Misconception Classifier Model Card
+# SetFit Misconception Model Card
 
 ## Intended use
 
-This prototype suggests a misconception category for a non-correct student
-response in a fraction or simple linear-equation diagnostic flow. It is
-decision support for further questioning, not a diagnosis, grade, or
+The SetFit prototype suggests a broad misconception category for an incorrect
+response in a fraction or simple linear-equation diagnostic flow. The current
+demo trains on synthetic examples only. It is not validated for student
+responses, and it must not be used as a diagnosis, grade, or
 curriculum-approved assessment.
 
 ## Data and evidence provenance
@@ -30,54 +31,49 @@ off-by-one and sign errors only as synthetic demonstrations.
 
 ## Features
 
-The pipeline derives:
+The SetFit input is natural-language context containing educational level,
+curriculum profile, topic, operation pattern, question prompt (or a labeled
+question-template fallback), expected answer, student response, optional
+student work, and optional OCR hypotheses. Question and learner IDs are
+excluded from model text to avoid memorizing evaluation groups.
 
-- operation pattern and question template;
-- expected and response numerator/denominator, their deltas, denominator
-  equality, and cross-product difference;
-- sign and sign-flip indicator;
-- off-by-one indicator;
-- step index;
-- response length;
-- OCR hypothesis text when supplied by a future data source.
+The free [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+Apache-2.0 sentence encoder is the SetFit backbone. It supplies general
+sentence representations, not pre-trained math-misconception labels. Switching
+to it is an experiment, not evidence that classification accuracy increased.
 
-Educational level, curriculum profile, topic, operation pattern, question
-template, sign, OCR hypothesis, numerator/denominator values, off-by-one,
-step index, and response length are used as model inputs. Raw question IDs,
-expected-answer strings, and student-response strings are not used as
-categorical predictors. OCR hypotheses are optional and default to empty; no
-OCR text is accepted as a ground-truth label.
+The API also abstains with an `undetermined` category when the top score is
+below 0.60 or its margin over the next class is below 0.15. These are
+conservative routing heuristics, not calibrated thresholds; every SetFit
+prediction remains marked experimental and uncertain.
 
 ## Training and validation
 
-The script:
+Train and evaluate the explicit synthetic demonstration model in Google Colab
+with [`ml/training/setfit_misconception_training_colab.ipynb`](../ml/training/setfit_misconception_training_colab.ipynb).
 
-1. validates that a `source` column exists;
-2. drops conflicting question/response label groups;
-3. removes exact duplicate labels;
-4. creates a 25% grouped holdout by `question_id`;
-5. ensures every held-out label is represented in training;
-6. compares a balanced Decision Tree and Random Forest;
-7. reports synthetic accuracy and macro/per-class metrics;
-8. writes the selected pipeline and JSON evaluation artifact.
-
-Grouped splitting prevents rows from the same question ID from appearing in
-both training and test. It is not a claim of generalization to new students,
-topics, institutions, languages, or handwriting.
+The script rejects non-synthetic rows and conflicting labels, deduplicates
+examples, evaluates on a question-grouped synthetic holdout, then fits the
+demo model using all 23 available synthetic rows. It writes the model to
+`ml/artifacts/setfit_misconception_classifier` and an evaluation report to
+`ml/artifacts/setfit_misconception_evaluation.json`. The tiny held-out score
+must not be treated as real-learner accuracy. The API also marks all results
+as `experimental_synthetic`, keeps the uncertainty status at `uncertain`, and
+discloses that the model score is uncalibrated. Each prediction record stores
+the model status; legacy rows remain `NULL` after schema migration.
 
 ## Evaluation status
 
-The JSON artifact under `ml/artifacts/` clearly labels synthetic metrics.
-Real teacher-labeled metrics are recorded as unavailable unless a future
-dataset contains genuine, reviewed, teacher-labeled rows. Add only human-
-reviewed entries to `ml/datasets/teacher_labeled_misconceptions.csv`; rows in
-that separate file are excluded from training and used only for evaluation.
-The current file is header-only, so real metrics are unavailable. The current
-implementation does not fabricate such rows or accuracy.
-
-Per-class precision, recall, F1, and support are reported for the held-out
-synthetic set where a class is included in the evaluation. Zero-division
-handling is conservative.
+`ml/datasets/teacher_labeled_misconceptions.csv` is currently header-only;
+there are zero genuine teacher-reviewed examples. Do not mix future reviewed
+examples with the synthetic demo model. The real-data benchmark is
+`ml/training/benchmark_setfit_backbones.py`; it validates teacher-review
+provenance and compares two Apache-2.0 backbones and two training presets on
+the same three-fold split, grouped so neither learners nor questions cross
+folds. It requires at least three independent groups per category and usable
+reviewed work. Run it only after consented, anonymized, educator-reviewed
+examples have been collected. Its cross-validation scores measure agreement
+with those labels, not proven classroom accuracy.
 
 ## Limits and misuse
 
@@ -86,7 +82,7 @@ handling is conservative.
 - no real OCR/handswriting dataset;
 - no real classroom or demographic validation;
 - possible label and template bias;
-- no confidence calibration for real students;
+- uncalibrated SetFit class scores;
 - no causal or clinical interpretation.
 
 Do not present this prototype as validated educational performance. A real

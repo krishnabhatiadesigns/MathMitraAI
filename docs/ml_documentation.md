@@ -10,37 +10,34 @@ conflicting labels for the same question and response are dropped and exact
 duplicates are consolidated rather than invented or guessed. See
 `docs/ml_model_card.md` for labeling and provenance rules.
 
-## Features
+## SetFit model
 
-The classifier derives operation pattern, numerator/denominator values and
-relationships, sign and sign-flip status, off-by-one status, step index,
-response length, question template, and
-optional OCR hypotheses in addition to educational level, curriculum profile,
-and topic. Raw question IDs and raw expected/student answer strings are retained
-for provenance but excluded as categorical predictors.
-
-## Models
-
-The training script compares a Decision Tree and a Random Forest:
+The SetFit text includes educational level, curriculum profile, topic,
+operation pattern, expected answer, student response, and optional OCR
+hypotheses. Question IDs are excluded. Train and evaluate the explicitly
+synthetic demo in Google Colab using
+[`ml/training/setfit_misconception_training_colab.ipynb`](../ml/training/setfit_misconception_training_colab.ipynb).
+It uploads only the trainer, feature builder and synthetic CSV, runs the
+existing grouped-holdout evaluation, and packages the model and report for
+download. Alternatively, in an already SetFit-enabled environment:
 
 ```powershell
-python ml\training\train_misconception_models.py
+python ml\training\train_setfit_misconception_model.py --synthetic-demo
 ```
 
-The script uses a 25% grouped holdout by `question_id`, preventing the same
-question template from appearing in both training and test. It reports synthetic
-accuracy, macro precision/recall/F1, per-class metrics, and only reports real
-teacher metrics when genuine reviewed teacher-labeled rows exist in the
-separate header-only `ml/datasets/teacher_labeled_misconceptions.csv` file.
-Those rows are evaluation-only and excluded from training. It saves the
-better macro-F1 pipeline plus a JSON evaluation report to `ml/artifacts/`.
+The script rejects non-synthetic sources, creates a question-grouped holdout
+for a small exploratory report, then fits the saved demonstration model on all
+available synthetic examples. Install backend dependencies first so SetFit is
+available. Use Google Colab for training rather than a low-power local device.
 
-The artifact is a prototype result on synthetic data. It is not validated for
-real classroom use.
+There are zero teacher-reviewed training examples in the current
+`teacher_labeled_misconceptions.csv`. The SetFit model is therefore an
+experimental UI/backend demonstration only, not validated classroom evidence.
 
 ## API behaviour
 
 The `/api/v1/diagnostics/predict` route rejects correct answers, refuses
-classification from low-quality evidence, and applies a confidence threshold
-to uncertain predictions. Predictions are supporting context, not confirmed
-diagnoses.
+classification from too little learner attempt evidence, reports the
+experimental synthetic provenance, and always keeps predictions uncertain.
+The model's returned class score is not calibrated confidence. Predictions
+are supporting context, not confirmed diagnoses.

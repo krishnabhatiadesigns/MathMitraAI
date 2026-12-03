@@ -15,9 +15,8 @@ The initial foundation includes:
 - A transparent adaptive assessment that can route a missed target question
   to a prerequisite concept.
 - Student-facing diagnostic demo results and prerequisite recommendations.
-- Synthetic misconception dataset with Decision Tree and Random Forest
-  comparison, held-out evaluation, joblib export, and uncertainty-aware API
-  inference.
+- SetFit misconception-classifier training and API inference, explicitly marked
+  experimental because the current examples are synthetic only.
 - Groq tutor integration with reviewed offline fallback, targeted practice,
   visual fraction explanation, and honest unavailable-video messaging.
 - SQLite persistence for users and assessment history.
@@ -32,6 +31,8 @@ The initial foundation includes:
   ranking and cached unverified results.
 - Added authenticated per-line OCR transcription with editable LaTeX, KaTeX
   previews, bounding boxes, and conservative symbolic step verification.
+  UniMERNet is the only OCR engine; it runs in an isolated Python 3.10 CPU
+  service using the supplied checkpoint.
 - Added Socratic hint levels, SymPy-checked topic examples, confidence capture,
   and a persisted student Bug Bank.
 - Added routed learning and teacher workspaces, topic-level class summaries,
@@ -41,24 +42,36 @@ The initial foundation includes:
   remains pending.
 
 This is a working prototype foundation, not a complete learning product.
-A synthetic-only misconception classifier, Groq tutor, student persistence,
-teacher class progress/intervention workflows and demo dashboards are
-implemented. Real teacher-labeled ML evidence and human-reviewed curriculum
-coverage remain pending. The curriculum profiles and question bank are
-prototype examples, not claims of official syllabus coverage.
-OCR exact-match performance on real handwritten work has not been measured;
-the generated-image OCR test uses a mocked provider and is not an accuracy
-claim. Question answer keys have programmatic checks, but the question bank is
-explicitly marked pending educator review.
+The misconception API can use a SetFit model trained on synthetic demonstration
+examples; it is not validated on student responses. Run the
+[Colab training and evaluation notebook](ml/training/setfit_misconception_training_colab.ipynb)
+to train and evaluate the synthetic demo model. SymPy checks supported
+mathematical transformations, and the optional Groq-hosted LLM provides
+Socratic hints; neither replaces educator review. Student persistence, teacher
+class progress/intervention workflows and demo dashboards are implemented.
+Real teacher-labeled ML evidence and human-reviewed curriculum coverage remain
+pending. The curriculum profiles and question bank are prototype examples, not
+claims of official syllabus coverage.
+UniMERNet scored 21/100 normalized exact matches on a small balanced
+CROHME/MathWriting sample (CER 0.4802); this is not representative benchmark
+evidence. OCR transcriptions still require learner confirmation. Question
+answer keys have programmatic checks, but the question bank is explicitly
+marked pending educator review.
 
 Dataset integration is reproducible through `ml/dataset_ingestion.py`.
 Local GSM8K, CROHME23, MathWriting and DrawEduMath manifests are indexed for
-reasoning or OCR evidence. The supplied CoLearn archive adds 692 Math
-question/solution records with paired image references; these are not
-misconception labels or verified answer ground truth. The downloaded nanote
-text set is expression data only. DrawEduMath model predictions and external
-answers are not teacher misconception labels. The separate CoLearn Hugging
-Face repository is gated, and MAP requires Kaggle authorization.
+reasoning or OCR evidence. The supplied CoLearn archive has a 692-row Math
+index and a 1,000-row STEM index (Math, Physics, Chemistry), with paired image
+references. Exploratory text-only solution retrieval and Bloom-metadata
+classification results are documented in `docs/dataset_integration.md`; these
+are not verified answer ground truth, misconception labels, or measures of
+reasoning quality. The downloaded nanote text set is expression data only.
+DrawEduMath model predictions and external answers are not teacher
+misconception labels. The separate CoLearn Hugging Face repository is gated,
+and MAP requires Kaggle authorization.
+The competition `root_code` classifier is available only as a separate,
+teacher-only experimental preview; its labels are unverified and it is not the
+live diagnostic classifier.
 
 ## Run locally
 
@@ -66,6 +79,8 @@ Face repository is gated, and MAP requires Kaggle authorization.
 
 ```powershell
 cd backend
+if (-not (Test-Path ..\.env)) { Copy-Item ..\.env.example ..\.env }
+# Keep the local .env file private; it is ignored by Git.
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
@@ -75,10 +90,34 @@ python -m uvicorn app.main:app --reload
 The API is available at `http://127.0.0.1:8000`; interactive API documentation
 is at `http://127.0.0.1:8000/docs`.
 
+The backend's SetFit dependency is installed with `requirements.txt`. SetFit
+downloads its small pretrained sentence encoder the first time you train; for
+the current tiny synthetic demo, run training in Google Colab rather than on a
+low-power device. The API returns `insufficient evidence` until the model is
+available at `ml/artifacts/setfit_misconception_classifier`.
+
+### UniMERNet OCR service
+
+The OCR service uses Python 3.10 because UniMERNet's tested dependencies do
+not fit the backend's Python 3.13 environment. Set `UNIMERNET_MODEL_PATH` in
+the root `.env` to the supplied checkpoint folder (the folder containing
+`pytorch_model.pth`). Install Python 3.10 x64 and the Windows Python Launcher,
+then start the CPU service from the workspace root:
+
+```powershell
+py -3.10 -m venv .venv-unimernet
+.\.venv-unimernet\Scripts\python -m pip install -r backend\requirements-unimernet.txt
+.\.venv-unimernet\Scripts\python -m uvicorn backend.unimernet_service.app:app --host 127.0.0.1 --port 8001
+```
+
+Keep the service bound to localhost. The backend calls it at
+`UNIMERNET_OCR_URL` (default `http://127.0.0.1:8001/recognize`); image data is
+processed in memory. Start it in a separate terminal before using OCR.
+
 Run backend tests from the workspace root:
 
 ```powershell
-python -m pytest backend\tests
+python -m pytest backend\tests ml
 ```
 
 ### Frontend
@@ -90,6 +129,17 @@ npm run dev
 ```
 
 Vite proxies `/api` requests to the local FastAPI server.
+
+Run frontend checks from `frontend`:
+
+```powershell
+npm test -- --run
+npm run build
+```
+
+For production, set `MATHMITRA_ENV=production` and provide a unique
+`MATHMITRA_SECRET_KEY` with at least 32 characters through the deployment
+platform's secret manager. Do not copy a development secret into production.
 
 ## Next milestone
 Expand reviewed question content and real, consented/approved-labelled

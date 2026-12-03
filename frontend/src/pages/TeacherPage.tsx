@@ -58,6 +58,17 @@ type StudentDetail = {
   bug_bank: { concept_name: string; error_tag: string; count: number; status: string }[];
   interventions: { id: string; concept_name: string; recommendation: string; status: string }[];
 };
+type CompetitionInput = {
+  grade: string;
+  topic_name: string;
+  question_text: string;
+  transcription_steps: string;
+};
+type CompetitionPrediction = {
+  predicted_root_code: string;
+  status: "experimental_unverified_labels";
+  notice: string;
+};
 
 const authHeaders = (): Record<string, string> => {
   const token = localStorage.getItem("mathmitra_token");
@@ -78,6 +89,16 @@ export default function TeacherPage() {
   const [notice, setNotice] = useState("");
   const [interventions, setInterventions] = useState<Intervention[]>([]);
   const [studentDetail, setStudentDetail] = useState<StudentDetail | null>(null);
+  const [competitionInput, setCompetitionInput] = useState<CompetitionInput>({
+    grade: "8",
+    topic_name: "",
+    question_text: "",
+    transcription_steps: "",
+  });
+  const [competitionPrediction, setCompetitionPrediction] =
+    useState<CompetitionPrediction | null>(null);
+  const [competitionBusy, setCompetitionBusy] = useState(false);
+  const [competitionError, setCompetitionError] = useState("");
 
   const loadProgress = useCallback(async (id: string) => {
     if (!id) return;
@@ -139,6 +160,40 @@ export default function TeacherPage() {
       active = false;
     };
   }, [loadClasses]);
+
+  function updateCompetitionInput(field: keyof CompetitionInput, value: string) {
+    setCompetitionInput((current) => ({ ...current, [field]: value }));
+    setCompetitionPrediction(null);
+    setCompetitionError("");
+  }
+
+  async function previewCompetitionClassifier(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCompetitionBusy(true);
+    setCompetitionPrediction(null);
+    setCompetitionError("");
+    try {
+      const response = await fetch(
+        "/api/v1/teacher/experiments/competition-classifier/predict",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify(competitionInput),
+        },
+      );
+      const data = (await response.json()) as CompetitionPrediction & { detail?: string };
+      if (!response.ok) {
+        throw new Error(data.detail ?? "Competition classifier preview failed.");
+      }
+      setCompetitionPrediction(data);
+    } catch (error) {
+      setCompetitionError(
+        error instanceof Error ? error.message : "Competition classifier preview failed.",
+      );
+    } finally {
+      setCompetitionBusy(false);
+    }
+  }
 
   async function createClass(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -246,6 +301,66 @@ export default function TeacherPage() {
           <p className="workspace-feedback" role="status">{notice || "Sign in with a teacher account."}</p>
         ) : (
           <>
+            <section className="misconception-heatmap competition-experiment" aria-label="Separate competition classifier experiment">
+              <p className="eyebrow">Research preview · label review pending</p>
+              <h2>Competition classifier (separate experiment)</h2>
+              <p>
+                This teacher-only preview uses the separate competition model.
+                Its labels are not independently verified; do not use its output
+                to diagnose a learner or change class records. Requests are not saved.
+              </p>
+              <form className="competition-preview-form" onSubmit={(event) => void previewCompetitionClassifier(event)}>
+                <label>
+                  Grade
+                  <input
+                    value={competitionInput.grade}
+                    maxLength={64}
+                    required
+                    onChange={(event) => updateCompetitionInput("grade", event.target.value)}
+                  />
+                </label>
+                <label>
+                  Topic
+                  <input
+                    value={competitionInput.topic_name}
+                    maxLength={160}
+                    required
+                    onChange={(event) => updateCompetitionInput("topic_name", event.target.value)}
+                  />
+                </label>
+                <label>
+                  Question text
+                  <textarea
+                    value={competitionInput.question_text}
+                    maxLength={4000}
+                    rows={3}
+                    required
+                    onChange={(event) => updateCompetitionInput("question_text", event.target.value)}
+                  />
+                </label>
+                <label>
+                  Student work (transcribed)
+                  <textarea
+                    value={competitionInput.transcription_steps}
+                    maxLength={4000}
+                    rows={3}
+                    required
+                    onChange={(event) => updateCompetitionInput("transcription_steps", event.target.value)}
+                  />
+                </label>
+                <button type="submit" disabled={competitionBusy}>
+                  {competitionBusy ? "Running preview..." : "Preview experimental code"}
+                </button>
+              </form>
+              {competitionError && <p className="workspace-feedback" role="alert">{competitionError}</p>}
+              {competitionPrediction && (
+                <p className="competition-preview-result" role="status">
+                  Predicted source code: <strong>{competitionPrediction.predicted_root_code}</strong>
+                  <br />
+                  {competitionPrediction.notice}
+                </p>
+              )}
+            </section>
             <form className="workspace-form" onSubmit={(event) => void createClass(event)}>
               <label>
                 Create a class
