@@ -3,6 +3,7 @@ import httpx
 import io
 from uuid import uuid4
 import cv2
+import fitz
 import numpy as np
 from sqlalchemy import create_engine, inspect, text
 import pytest
@@ -1084,6 +1085,121 @@ def test_ocr_scan_returns_per_line_transcription_and_bbox(monkeypatch) -> None:
     assert line["bbox"]["height"] > 0
 
 
+def test_ocr_scan_accepts_pdf_and_reports_page_number(monkeypatch) -> None:
+    headers = create_auth_headers("ocr-pdf@example.test")
+    document = fitz.open()
+    page = document.new_page(width=400, height=200)
+    page.insert_text((40, 100), "x + 1")
+    pdf_bytes = document.tobytes()
+    document.close()
+
+    class FakeOCRProvider:
+        def recognize_line(self, line_image: np.ndarray) -> tuple[str, None]:
+            assert line_image.size > 0
+            return "x+1", None
+
+    monkeypatch.setattr(
+        main_module, "get_ocr_provider", lambda: FakeOCRProvider()
+    )
+
+    response = client.post(
+        "/api/v1/ocr/scan",
+        headers=headers,
+        files={"file": ("notes.pdf", pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["provider"] == "FakeOCRProvider"
+    assert "1 PDF page(s)" in data["notice"]
+    assert data["lines"][0]["latex"] == "x+1"
+    assert data["lines"][0]["bbox"]["page"] == 1
+    assert data["lines"][0]["confirmed"] is False
+
+
+def test_ocr_scan_rejects_pdf_over_page_limit() -> None:
+    headers = create_auth_headers("ocr-pdf-limit@example.test")
+    document = fitz.open()
+    for _ in range(11):
+        document.new_page(width=400, height=200)
+    pdf_bytes = document.tobytes()
+    document.close()
+
+    response = client.post(
+        "/api/v1/ocr/scan",
+        headers=headers,
+        files={"file": ("too-many-pages.pdf", pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 413
+    assert "upload at most 10 pages" in response.json()["detail"]
+
+
+def test_ocr_scan_rejects_unreadable_pdf() -> None:
+    headers = create_auth_headers("ocr-pdf-invalid@example.test")
+    response = client.post(
+        "/api/v1/ocr/scan",
+        headers=headers,
+        files={"file": ("not-a-pdf.pdf", b"not a pdf", "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert "readable PDF" in response.json()["detail"]
+
+
+def test_ocr_scan_batch_accepts_a_single_pdf(monkeypatch) -> None:
+    headers = create_auth_headers("ocr-pdf-batch@example.test")
+    document = fitz.open()
+    page = document.new_page(width=400, height=200)
+    page.insert_text((40, 100), "x + 1")
+    pdf_bytes = document.tobytes()
+    document.close()
+
+    class FakeOCRProvider:
+        def recognize_line(self, line_image: np.ndarray) -> tuple[str, None]:
+            assert line_image.size > 0
+            return "x+1", None
+
+    monkeypatch.setattr(
+        main_module, "get_ocr_provider", lambda: FakeOCRProvider()
+    )
+
+    response = client.post(
+        "/api/v1/ocr/scan-batch",
+        headers=headers,
+        files={"files": ("notes.pdf", pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["pages"] == 1
+    assert data["lines"][0]["bbox"]["page"] == 1
+
+
+def test_ocr_scan_batch_rejects_pdf_mixed_with_images() -> None:
+    headers = create_auth_headers("ocr-mixed-batch@example.test")
+    document = fitz.open()
+    document.new_page(width=400, height=200)
+    pdf_bytes = document.tobytes()
+    document.close()
+
+    image = np.full((100, 100, 3), 255, dtype=np.uint8)
+    encoded, buffer = cv2.imencode(".png", image)
+    assert encoded
+
+    response = client.post(
+        "/api/v1/ocr/scan-batch",
+        headers=headers,
+        files=[
+            ("files", ("notes.pdf", pdf_bytes, "application/pdf")),
+            ("files", ("page.png", buffer.tobytes(), "image/png")),
+        ],
+    )
+
+    assert response.status_code == 422
+    assert "PDF by itself" in response.json()["detail"]
+
+
 def test_ocr_scan_reports_unavailable_unimernet_service(monkeypatch) -> None:
     headers = create_auth_headers("ocr-service-unavailable@example.test")
     image = np.full((300, 800, 3), 255, dtype=np.uint8)
@@ -1442,6 +1558,11 @@ def test_solution_analysis_returns_conservative_invalid_diagnosis() -> None:
     assert data["status"] == "invalid"
     assert data["first_invalid_line_id"] == "line-2"
     assert data["hypotheses"]
+    assert len(data["line_analyses"]) == 2
+    assert data["line_analyses"][0]["line_id"] == "line-1"
+    assert data["line_analyses"][1]["line_id"] == "line-2"
+    assert data["line_analyses"][1]["status"] == "invalid"
+    assert data["line_analyses"][1]["ai_hint"]
 
 
 def test_concept_graph_and_revision_plan_are_available() -> None:

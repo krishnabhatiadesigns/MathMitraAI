@@ -52,6 +52,12 @@ from .models import (
     VideoRecommendationCache,
 )
 from .ocr.pipeline import scan_lines, segment_lines
+from .ocr.pdf import (
+    MAX_PDF_BYTES,
+    PDFInputError,
+    PDFLimitError,
+    render_pdf_pages,
+)
 from .ocr.providers import get_ocr_provider
 
 
@@ -410,6 +416,12 @@ class SolutionAnalysisRequest(BaseModel):
     lines: list[OCRLineResponse]
 
 
+class SolutionLineAnalysisResponse(BaseModel):
+    line_id: str
+    status: Literal["valid", "invalid", "unverifiable"]
+    ai_hint: str
+
+
 class SolutionAnalysisResponse(BaseModel):
     analysis_id: str
     first_invalid_line_id: str | None
@@ -418,6 +430,7 @@ class SolutionAnalysisResponse(BaseModel):
     hypotheses: list[str]
     next_hint: str
     error_type: Literal["conceptual", "procedural", "arithmetic", "unclassified"]
+    line_analyses: list[SolutionLineAnalysisResponse]
 
 
 class SolutionChallengeRequest(BaseModel):
@@ -1729,6 +1742,55 @@ async def scan_uploaded_solution(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
 ) -> OCRScanResponse:
+    if file.content_type == "application/pdf":
+        pdf_bytes = await file.read()
+        if len(pdf_bytes) > MAX_PDF_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="The uploaded PDF must be 20 MB or smaller.",
+            )
+        try:
+            pages = render_pdf_pages(pdf_bytes)
+        except PDFLimitError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except PDFInputError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        try:
+            provider = get_ocr_provider()
+            lines: list[OCRLineResponse] = []
+            for page_index, image_bytes in enumerate(pages, start=1):
+                for line in scan_lines(image_bytes, provider):
+                    lines.append(
+                        OCRLineResponse(
+                            line_id=f"p{page_index}-{line.line_id}",
+                            latex=line.latex,
+                            confidence=line.confidence,
+                            bbox={**line.bbox, "page": page_index},
+                            confirmed=False,
+                        )
+                    )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except httpx.ConnectError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+            ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="The UniMERNet OCR service could not process this PDF.",
+            ) from exc
+        return OCRScanResponse(
+            lines=lines,
+            provider=provider.__class__.__name__,
+            notice=(
+                f"Rendered and processed {len(pages)} PDF page(s) in memory; "
+                "the PDF is not retained. Confirm or edit each line before verification."
+            ),
+        )
+
     allowed_types = {"image/jpeg", "image/png", "image/webp"}
     if file.content_type not in allowed_types:
         raise HTTPException(
@@ -1831,7 +1893,14 @@ async def scan_uploaded_solution_batch(
 
     all_lines: list[OCRLineResponse] = []
     providers: set[str] = set()
-    allowed_types = {"image/jpeg", "image/png", "image/webp"}
+    page_count = 0
+    allowed_types = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+    if any(file.content_type == "application/pdf" for file in files):
+        if len(files) != 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Upload a PDF by itself, or upload image pages without a PDF.",
+            )
     try:
         provider = get_ocr_provider()
     except RuntimeError as exc:
@@ -1841,7 +1910,7 @@ async def scan_uploaded_solution_batch(
         if file.content_type not in allowed_types:
             raise HTTPException(
                 status_code=415,
-                detail=f"Page {page_index} must be a JPEG, PNG or WebP image.",
+                detail=f"Page {page_index} must be a JPEG, PNG, WebP image or PDF.",
             )
         image_bytes = await file.read()
         if not image_bytes:
@@ -1849,6 +1918,46 @@ async def scan_uploaded_solution_batch(
                 status_code=422,
                 detail=f"Page {page_index} is empty.",
             )
+        if file.content_type == "application/pdf":
+            if len(image_bytes) > MAX_PDF_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="The uploaded PDF must be 20 MB or smaller.",
+                )
+            try:
+                page_images = render_pdf_pages(image_bytes)
+            except PDFLimitError as exc:
+                raise HTTPException(status_code=413, detail=str(exc)) from exc
+            except PDFInputError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            try:
+                for pdf_page_index, pdf_image_bytes in enumerate(page_images, start=1):
+                    for line in scan_lines(pdf_image_bytes, provider):
+                        all_lines.append(
+                            OCRLineResponse(
+                                line_id=f"p{pdf_page_index}-{line.line_id}",
+                                latex=line.latex,
+                                confidence=line.confidence,
+                                bbox={
+                                    **line.bbox,
+                                    "page": pdf_page_index,
+                                },
+                                confirmed=False,
+                            )
+                        )
+            except httpx.ConnectError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+                ) from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"UniMERNet could not process PDF page {pdf_page_index}.",
+                ) from exc
+            page_count += len(page_images)
+            providers.add(provider.__class__.__name__)
+            continue
         if len(image_bytes) > 10 * 1024 * 1024:
             raise HTTPException(
                 status_code=413,
@@ -1866,6 +1975,7 @@ async def scan_uploaded_solution_batch(
                 status_code=502,
                 detail=f"UniMERNet could not process page {page_index}.",
             ) from exc
+        page_count += 1
         for line in lines:
             all_lines.append(
                 OCRLineResponse(
@@ -1882,7 +1992,7 @@ async def scan_uploaded_solution_batch(
         providers.add(provider.__class__.__name__)
 
     return {
-        "pages": len(files),
+        "pages": page_count,
         "lines": [line.model_dump() for line in all_lines],
         "provider": sorted(providers)[0] if providers else "none",
         "notice": (
@@ -1890,6 +2000,93 @@ async def scan_uploaded_solution_batch(
             "Confirm or edit each transcription before verification."
         ),
     }
+
+
+def build_line_analyses(
+    topic: str,
+    ordered_lines: list[OCRLineResponse],
+    line_results: list,
+) -> list[SolutionLineAnalysisResponse]:
+    result_by_id = {item.line_id: item for item in line_results}
+    fallback = {}
+    sequence_text = []
+    for index, line in enumerate(ordered_lines):
+        result = result_by_id[line.line_id]
+        if result.status == "invalid":
+            hint = "Compare this line with the previous line and identify the operation that changed."
+        elif result.status == "valid":
+            hint = "Explain why this transformation preserves the previous equation."
+        else:
+            hint = "Confirm or edit this transcription before analyzing the mathematical step."
+        fallback[line.line_id] = hint
+        previous_line = ordered_lines[index - 1].latex if index > 0 else "none"
+        next_line = ordered_lines[index + 1].latex if index + 1 < len(ordered_lines) else "none"
+        sequence_text.append(
+            f"{line.line_id}: previous={previous_line}; "
+            f"current={line.latex}; next={next_line}; "
+            f"symbolic_status={result.status}"
+        )
+
+    ai_hints = fallback.copy()
+    api_key = os.getenv("GROQ_API_KEY")
+    if api_key:
+        try:
+            from groq import Groq
+
+            completion = Groq(api_key=api_key).chat.completions.create(
+                model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+                temperature=0.1,
+                timeout=20.0,
+                response_format={"type": "json_object"},
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a careful mathematics tutor. Analyze the ordered "
+                            "OCR lines in sequence. Use symbolic_status only as evidence "
+                            "and never change it or claim certainty when it is unverifiable. "
+                            "Return JSON as {\"line_id\": \"short Socratic hint\"}. "
+                            "Do not reveal a complete solution, and do not mention OCR "
+                            "confidence unless symbolic_status is unverifiable."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Topic: {topic}\n"
+                            f"Ordered lines:\n" + "\n".join(sequence_text)
+                        ),
+                    },
+                ],
+            )
+            generated = completion.choices[0].message.content
+            parsed = json.loads(generated) if generated else {}
+            if isinstance(parsed, dict):
+                for line in ordered_lines:
+                    candidate = parsed.get(line.line_id)
+                    if isinstance(candidate, str) and candidate.strip():
+                        ai_hints[line.line_id] = candidate.strip()[:500]
+        except (
+            APIError,
+            ImportError,
+            httpx.HTTPError,
+            RuntimeError,
+            KeyError,
+            IndexError,
+            TimeoutError,
+            json.JSONDecodeError,
+            TypeError,
+        ):
+            pass
+
+    return [
+        SolutionLineAnalysisResponse(
+            line_id=line.line_id,
+            status=result_by_id[line.line_id].status,
+            ai_hint=ai_hints[line.line_id],
+        )
+        for line in ordered_lines
+    ]
 
 
 @app.post("/api/v1/solutions/analyze", response_model=SolutionAnalysisResponse)
@@ -1902,8 +2099,16 @@ def analyze_confirmed_solution(
         raise HTTPException(status_code=422, detail="Analyze at most 40 steps.")
     from .ocr.verification import verify_steps
 
+    ordered_lines = sorted(
+        request.lines,
+        key=lambda line: (
+            int(line.bbox.get("page", 1)),
+            int(line.bbox.get("y", 0)),
+            int(line.bbox.get("x", 0)),
+        ),
+    )
     line_results, first_invalid = verify_steps(
-        [line.model_dump() for line in request.lines]
+        [line.model_dump() for line in ordered_lines]
     )
     statuses = [line.status for line in line_results]
     if "invalid" in statuses:
@@ -1942,6 +2147,12 @@ def analyze_confirmed_solution(
         )
         next_hint = "Which original line or symbol needs to be corrected or confirmed?"
 
+    line_analyses = build_line_analyses(
+        request.topic,
+        ordered_lines,
+        line_results,
+    )
+
     entry = SolutionAnalysis(
         student_id=current_user.id,
         topic=request.topic,
@@ -1960,6 +2171,7 @@ def analyze_confirmed_solution(
         hypotheses=hypotheses,
         next_hint=next_hint,
         error_type=error_type,
+        line_analyses=line_analyses,
     )
 
 

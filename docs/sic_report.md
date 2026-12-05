@@ -27,10 +27,11 @@ practice and demonstration dashboards.
 
 ## Evidence shown honestly
 
-The SetFit demo model has not yet been trained in this workspace. Its source
-dataset contains only 23 synthetic examples; there are no teacher-reviewed
-learner examples. Do not claim real-student accuracy. Train the explicit
-synthetic demo only in Colab with
+The SetFit demo artifact uses 23 synthetic examples and may exist locally after
+the explicit synthetic training workflow. Its source dataset contains no
+teacher-reviewed learner examples. Do not claim real-student accuracy. Its
+reported score is only a tiny synthetic holdout; train or retrain the explicit
+demo in Colab with
 `python ml/training/train_setfit_misconception_model.py --synthetic-demo`.
 
 ## Differentiating demonstration

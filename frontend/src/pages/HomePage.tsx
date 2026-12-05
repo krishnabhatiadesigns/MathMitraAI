@@ -149,6 +149,12 @@ type VerifiedLine = {
   error_hypotheses: string[];
 };
 
+type SolutionLineAnalysis = {
+  line_id: string;
+  status: "valid" | "invalid" | "unverifiable";
+  ai_hint: string;
+};
+
 const EDUCATIONAL_LEVEL_LABELS: Record<string, string> = {
   primary: "Primary (Classes 1-5)",
   middle: "Middle school (Classes 6-8)",
@@ -214,6 +220,7 @@ export default function HomePage() {
   const [ocrFiles, setOcrFiles] = useState<File[]>([]);
   const [ocrLines, setOcrLines] = useState<OCRLine[]>([]);
   const [verifiedLines, setVerifiedLines] = useState<VerifiedLine[]>([]);
+  const [solutionLineAnalyses, setSolutionLineAnalyses] = useState<SolutionLineAnalysis[]>([]);
   const [ocrNotice, setOcrNotice] = useState("");
   const [ocrLoading, setOcrLoading] = useState(false);
   const [solutionAnalysisId, setSolutionAnalysisId] = useState("");
@@ -604,6 +611,9 @@ export default function HomePage() {
   }
 
   async function prepareOcrImage(file: File): Promise<File> {
+    if (file.type === "application/pdf") {
+      return file;
+    }
     const bitmap = await createImageBitmap(file);
     const normalizedRotation = ((ocrRotation % 360) + 360) % 360;
     const swap = normalizedRotation === 90 || normalizedRotation === 270;
@@ -664,9 +674,19 @@ export default function HomePage() {
     }
     setOcrLoading(true);
     setVerifiedLines([]);
+    setSolutionLineAnalyses([]);
+    setSolutionAnalysisId("");
+    setSolutionLineAnalyses([]);
     try {
       const formData = new FormData();
       const selectedFiles = ocrFiles.length > 0 ? ocrFiles : [ocrFile].filter((file): file is File => Boolean(file));
+      const pdfFiles = selectedFiles.filter((file) => file.type === "application/pdf");
+      if (pdfFiles.length > 1) {
+        throw new Error("Upload one PDF at a time. Split longer PDFs into 10-page ranges.");
+      }
+      if (pdfFiles.length === 1 && selectedFiles.length > 1) {
+        throw new Error("Upload a PDF by itself, or upload image pages without a PDF.");
+      }
       const preparedFiles = await Promise.all(selectedFiles.map((file) => prepareOcrImage(file)));
       preparedFiles.forEach((file) => formData.append("files", file));
       const endpoint = selectedFiles.length > 1
@@ -744,8 +764,10 @@ export default function HomePage() {
           status: "valid" | "invalid" | "unverifiable";
           explanation: string;
           next_hint: string;
+          line_analyses: SolutionLineAnalysis[];
         };
         setSolutionAnalysisId(analysis.analysis_id);
+        setSolutionLineAnalyses(analysis.line_analyses);
         setOcrNotice(`${data.notice} ${analysis.explanation} ${analysis.next_hint}`);
       } else {
         setOcrNotice(data.notice);
@@ -1222,11 +1244,11 @@ export default function HomePage() {
         </div>
         <div className="ocr-grid">
           <div className="ocr-upload">
-            <label htmlFor="solution-image">Solution photo or screenshot</label>
+            <label htmlFor="solution-image">Solution photo, screenshot or PDF</label>
             <input
               id="solution-image"
               type="file"
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
               multiple
               onChange={(event) => {
                 const files = Array.from(event.target.files ?? []);
@@ -1234,7 +1256,7 @@ export default function HomePage() {
                 setOcrFile(files[0] ?? null);
               }}
             />
-            <p>JPEG, PNG or WebP · up to 10 pages · maximum 10 MB per image</p>
+            <p>JPEG, PNG, WebP or PDF · PDF: up to 10 pages and 20 MB · images: up to 10 MB each</p>
             <div className="ocr-adjustments" aria-label="Image adjustments">
               <label>
                 Rotation
@@ -1340,15 +1362,18 @@ export default function HomePage() {
                         <input
                           type="checkbox"
                           checked={line.confirmed}
-                          onChange={(event) =>
+                          onChange={(event) => {
                             setOcrLines((current) =>
                               current.map((item) =>
                                 item.line_id === line.line_id
                                   ? { ...item, confirmed: event.target.checked }
                                   : item,
                               ),
-                            )
-                          }
+                            );
+                            setVerifiedLines([]);
+                            setSolutionLineAnalyses([]);
+                            setSolutionAnalysisId("");
+                          }}
                         />
                         I confirm this line is transcribed correctly
                       </label>
@@ -1357,6 +1382,18 @@ export default function HomePage() {
                           <strong>{verification.status}</strong>: {verification.message}
                           {verification.error_hypotheses.length > 0 &&
                             ` Possible patterns: ${verification.error_hypotheses.join(", ")}.`}
+                        </p>
+                      )}
+                      {solutionLineAnalyses.find(
+                        (item) => item.line_id === line.line_id,
+                      ) && (
+                        <p className="ocr-line-ai-hint">
+                          <strong>Line analysis:</strong>{" "}
+                          {
+                            solutionLineAnalyses.find(
+                              (item) => item.line_id === line.line_id,
+                            )?.ai_hint
+                          }
                         </p>
                       )}
                     </article>

@@ -33,13 +33,21 @@ enrolled in one of that teacher's classes.
 ## OCR scenario
 
 OCR uses only UniMERNet and requires the separate Python 3.10 CPU OCR service
-to be running, with `UNIMERNET_MODEL_PATH` set to the supplied checkpoint
-directory, as well as an authenticated account. Upload a small test image,
-inspect and correct each transcribed line, and confirm the transcription
-before step verification. UniMERNet does not provide a calibrated confidence
-score; treat its transcription and symbolic checks as assistance, not proof
-that the handwriting was recognized correctly. In the current small
-100-formula evaluation, normalized exact match was 21% and CER was 0.4802.
+to be running, with `UNIMERNET_MODEL_PATH` set to the checkpoint directory,
+as well as an authenticated account. Upload an image or a PDF of up to 10
+pages (20 MB maximum). PDF pages are rendered at 200 DPI and processed in
+memory; larger documents must be split into smaller page ranges. Inspect and
+correct each transcribed line, and confirm the transcription before step
+verification. UniMERNet recognizes formulas, not general handwritten prose,
+and does not provide a calibrated confidence score. Treat its transcription
+and symbolic checks as assistance, not proof that the handwriting was
+recognized correctly. In the current small 100-formula evaluation,
+normalized exact match was 21% and CER was 0.4802.
+
+After OCR, confirm each line individually in document order. The line verifier
+checks each confirmed transformation, while the optional AI analysis receives
+neighboring lines as context and supplies a short Socratic hint. AI hints do
+not override the symbolic result or infer certainty from an unverifiable line.
 
 ## Tutor scenario
 

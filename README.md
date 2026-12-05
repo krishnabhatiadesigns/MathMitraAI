@@ -141,7 +141,51 @@ For production, set `MATHMITRA_ENV=production` and provide a unique
 `MATHMITRA_SECRET_KEY` with at least 32 characters through the deployment
 platform's secret manager. Do not copy a development secret into production.
 
-## Next milestone
-Expand reviewed question content and real, consented/approved-labelled
-response data, then validate misconception predictions before any educational
-use.
+## Day 1 validation status
+
+- Backend suite: **74 passed, 0 failed, 0 skipped**.
+- Frontend production build: **passed**.
+- Frontend tests: **3 passed, 0 failed**.
+- SymPy conformance benchmark: **16/16 statuses matched** in a 16-case curated
+  set; this is not real-student or OCR-transcribed performance.
+- UniMERNet formula sample: **21/100 normalized exact matches**, CER **0.4802**
+  on a small bounded sample.
+- The supplied PDF/Tesseract page baseline is not a fine-tuned OCR result.
+
+## Remaining work
+
+### External evidence and approval
+
+- Collect genuine, permission-confirmed, de-identified Class 6-8 student
+  solutions and teacher-reviewed misconception labels.
+- Obtain a compatible real-handwriting OCR dataset with independently reviewed
+  line-level transcriptions, not only PDF text files or weak page-line
+  alignments.
+- Validate the question bank and curriculum mappings with qualified educators,
+  and publish an explicit review status for all added content.
+- Do not present synthetic, weakly aligned or unverified labels as real
+  student accuracy until an independent review and holdout exist.
+
+### OCR and AI evaluation
+
+- Fine-tune or benchmark OCR using a GPU runtime after line crops and reference
+  LaTeX/text have been manually verified.
+- Complete identical-sample UniMERNet versus Pix2Text benchmarking.
+- Measure line-level exact match and character error rate on genuine
+  handwritten solutions.
+- Finish the PDF weak-supervision workflow only as an experimental baseline;
+  it is not verified training data.
+- Run end-to-end OCR, transcription confirmation, SymPy verification and
+  misconception analysis on real reviewed handwriting.
+
+### ML and product validation
+
+- Replace or supplement the synthetic misconception training labels with
+  teacher-reviewed, learner-/question-disjoint data.
+- Complete grouped backbones and cross-validation, including abstention
+  thresholds and class-aware metrics.
+- Finish independent SymPy and OCR regressions in CI.
+- Validate deployment configuration, secrets, database migrations, startup
+  commands and repeatable browser workflows.
+- Add final demo walkthrough, data-privacy disclosure and competition
+  presentation evidence.

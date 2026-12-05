@@ -2,7 +2,21 @@
 
 ## Actual automated results
 
-The current backend suite contains 40 passing tests for health, assessment, authentication,
+The most recent executed checks are:
+
+| Check | Actual result | Scope |
+|---|---:|---|
+| Backend suite | 74 passed, 0 failed, 0 skipped | Unit and API/integration tests |
+| Frontend build | Passed | TypeScript + Vite production build |
+| Frontend tests | 3 passed, 0 failed | 2 Vitest files |
+| OCR provider/route tests | 9 passed, 0 failed | OCR unit and API route tests |
+| SymPy conformance test | 14 passed, 0 failed | SymPy unit/regression coverage |
+| Curated SymPy benchmark | 16/16 expected statuses matched | 11 determinate decisions + 5 abstentions |
+
+These numbers are software-test/conformance results. They are not real-student
+learning accuracy, real OCR handwriting accuracy, or classroom model accuracy.
+
+The backend suite covers health, assessment, authentication,
 persistence, role authorization, misconception diagnostics, tutor fallback,
 practice, learning paths, demo data, video honesty, algebra content, class
 management, international mappings, teacher intervention protection,
@@ -75,6 +89,17 @@ closed when the calibration sample cannot support its precision floor.
 
 ## OCR evaluation
 
+There are separate OCR evidence categories:
+
+- **UniMERNet formula test:** 21/100 exact matches (CER 0.4802) on a small,
+  bounded CROHME/MathWriting sample. This is not a representative real-student
+  or production benchmark.
+- **Tesseract page-text ground-truth benchmark:** 239 paired pages across the
+  supplied PDFs produced 0 exact page matches and 58.323% aggregate character
+  error rate. Probability coverage was 73/93 pages, Linear Algebra 99/103,
+  and Number Theory 67/67. This is a generic page OCR baseline, not UniMERNet
+  accuracy and not a fine-tuned OCR score.
+
 UniMERNet was evaluated in Colab on a balanced 100-formula sample from the
 prepared CROHME and MathWriting validation data:
 
@@ -91,6 +116,62 @@ score, so keep transcription confirmation enabled. Run
 and `expected_lines`) to evaluate the configured local UniMERNet service on
 additional labeled samples. Generated images are not a substitute for
 handwritten evaluation data.
+
+The OCR API also accepts a PDF at `POST /api/v1/ocr/scan`. It renders at most
+10 pages (20 MB upload limit) to PNG in memory before invoking UniMERNet.
+`backend\tests\test_api.py` covers PDF acceptance, page numbers in returned
+bounding boxes, invalid PDFs, and the page-count limit. PDF-page recognition
+is qualitative unless the content has verified line-level LaTeX labels.
+
+The supplied PDFs and text files can create an experimental weak handwriting
+bundle with:
+
+```powershell
+python ml\training\prepare_pdf_handwriting_ocr_bundle.py
+```
+
+This writes `ml\artifacts\pdf_weak_handwriting_ocr.npz`. It is explicitly marked
+weak supervision and is not verified student data. A CUDA-only TrOCR training
+script fails closed unless weak supervision is explicitly allowed:
+
+```powershell
+python ml\training\fine_tune_trocr_pdf_handwriting.py --allow-weak-supervision
+```
+
+Page-level text benchmarks against supplied marked ground-truth files can be
+run with:
+
+```powershell
+python backend\evaluate_pdf_text_ground_truth.py --dpi 200 --psm 6
+```
+
+The script writes
+`ml\artifacts\pdf_text_ground_truth_benchmark.json`. It uses Tesseract as a
+generic page OCR baseline and reports normalized exact match and character
+error rate; it is not a UniMERNet formula-recognition benchmark. It only
+compares pages that have both a PDF page and a text-file marker.
+
+OCR results are ordered by PDF page, vertical position, and horizontal
+position before analysis. SymPy status is computed independently for each
+confirmed transcription. The solution-analysis endpoint also returns an
+ordered `line_analyses` list; Groq, when configured, receives previous/current/
+next line context and may add short Socratic hints. AI hints never replace or
+change the independent symbolic status. Without Groq, reviewed deterministic
+line-specific fallback hints are returned.
+
+## SymPy step-verification benchmark
+
+Run the OCR-independent curated verifier check with:
+
+```powershell
+python backend\evaluate_sympy_steps.py
+```
+
+The current 16-case conformance run matched the expected status on all cases:
+11/11 supported valid/invalid decisions and 5/5 expected abstentions for
+unsupported syntax, unconfirmed transcription, or low OCR confidence.
+Decision coverage was 68.75%. This small hand-authored set is not an estimate
+of real-student or OCR-transcribed solution accuracy.
 
 ## Manual verification still required
 

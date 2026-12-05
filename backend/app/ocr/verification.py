@@ -1,6 +1,7 @@
 import ast
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 import sympy as sp
 
@@ -12,6 +13,12 @@ class VerifiedStep:
     status: str
     message: str
     error_hypotheses: list[str]
+
+
+@dataclass(frozen=True)
+class ParsedLatexMath:
+    expression: sp.Expr
+    kind: Literal["expression", "equation"]
 
 
 def _read_braced_group(text: str, opening: int) -> tuple[str, int]:
@@ -102,6 +109,10 @@ def _safe_sympy_expression(source: str) -> sp.Expr:
 
 
 def parse_latex_math(latex: str) -> sp.Expr:
+    return parse_latex_math_detail(latex).expression
+
+
+def parse_latex_math_detail(latex: str) -> ParsedLatexMath:
     normalized = latex_to_python(latex).strip()
     normalized = re.sub(r"(?<=\d)(?=[A-Za-z(])", "*", normalized)
     normalized = re.sub(r"(?<=[A-Za-z)])(?=\d|\()", "*", normalized)
@@ -109,16 +120,36 @@ def parse_latex_math(latex: str) -> sp.Expr:
         raise ValueError("Only one equality per step is supported.")
     if "=" in normalized:
         left, right = normalized.split("=", 1)
-        return sp.simplify(
-            _safe_sympy_expression(left.strip()) - _safe_sympy_expression(right.strip())
+        return ParsedLatexMath(
+            sp.simplify(
+                _safe_sympy_expression(left.strip())
+                - _safe_sympy_expression(right.strip())
+            ),
+            "equation",
         )
-    return _safe_sympy_expression(normalized)
+    return ParsedLatexMath(
+        sp.simplify(_safe_sympy_expression(normalized)),
+        "expression",
+    )
 
 
-def _equivalent(previous: sp.Expr, current: sp.Expr) -> bool:
+def _equivalent(
+    previous: sp.Expr,
+    current: sp.Expr,
+    previous_kind: Literal["expression", "equation"] = "expression",
+    current_kind: Literal["expression", "equation"] = "expression",
+) -> bool:
+    if previous_kind != current_kind:
+        return False
+
     difference = sp.simplify(previous - current)
     if difference == 0:
         return True
+    if previous_kind == "expression":
+        return False
+    if previous == 0 or current == 0:
+        return previous == 0 and current == 0
+
     ratio = sp.simplify(previous / current) if current != 0 else None
     return bool(ratio is not None and not ratio.free_symbols and ratio != 0)
 
@@ -140,7 +171,7 @@ def error_hypotheses(previous: str, current: str) -> list[str]:
 
 
 def verify_steps(lines: list[dict]) -> tuple[list[VerifiedStep], str | None]:
-    parsed: list[sp.Expr | None] = []
+    parsed: list[ParsedLatexMath | None] = []
     line_status: list[VerifiedStep] = []
     first_invalid: str | None = None
 
@@ -174,7 +205,7 @@ def verify_steps(lines: list[dict]) -> tuple[list[VerifiedStep], str | None]:
             )
             continue
         try:
-            expression = parse_latex_math(latex)
+            parsed_math = parse_latex_math_detail(latex)
         except (ValueError, SyntaxError, TypeError, ZeroDivisionError):
             parsed.append(None)
             line_status.append(
@@ -187,7 +218,7 @@ def verify_steps(lines: list[dict]) -> tuple[list[VerifiedStep], str | None]:
                 )
             )
             continue
-        parsed.append(expression)
+        parsed.append(parsed_math)
         if index == 0 or parsed[index - 1] is None:
             line_status.append(
                 VerifiedStep(
@@ -199,7 +230,13 @@ def verify_steps(lines: list[dict]) -> tuple[list[VerifiedStep], str | None]:
                 )
             )
             continue
-        if _equivalent(parsed[index - 1], expression):
+        previous = parsed[index - 1]
+        if previous is not None and _equivalent(
+            previous.expression,
+            parsed_math.expression,
+            previous.kind,
+            parsed_math.kind,
+        ):
             line_status.append(
                 VerifiedStep(
                     line_id,

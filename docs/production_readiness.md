@@ -31,6 +31,8 @@ Alembic migrations instead of direct table creation before the first release.
   service. Install `backend/requirements-unimernet.txt`, set
   `UNIMERNET_MODEL_PATH` to the local checkpoint directory, and keep the
   service on `127.0.0.1:8001` (or configure `UNIMERNET_OCR_URL`).
+- The backend can rasterize uploaded PDFs with PyMuPDF (up to 10 pages and
+  20 MB per upload); page images are processed in memory and not retained.
 - UniMERNet currently returns no calibrated confidence score. Learners must
   review and confirm each transcription; the 100-formula evaluation scored
   21% normalized exact match and CER 0.4802 on a small balanced sample.

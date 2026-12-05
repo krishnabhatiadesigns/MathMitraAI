@@ -34,13 +34,13 @@ def segment_lines(image_bytes: bytes) -> list[tuple[np.ndarray, dict[str, int]]]
         12,
     )
     row_ink = np.count_nonzero(threshold, axis=1)
-    active_rows = np.flatnonzero(row_ink > max(1, int(width * 0.0015)))
+    active_rows = np.flatnonzero(row_ink > max(1, int(width * 0.015)))
     if not active_rows.size:
         return []
 
     bands: list[tuple[int, int]] = []
     start = previous = int(active_rows[0])
-    max_vertical_gap = max(10, int(height * 0.015))
+    max_vertical_gap = max(8, int(height * 0.005))
     for row in active_rows[1:]:
         current = int(row)
         if current - previous > max_vertical_gap:
@@ -56,7 +56,10 @@ def segment_lines(image_bytes: bytes) -> list[tuple[np.ndarray, dict[str, int]]]
         y0 = max(0, y_start - padding_y)
         y1 = min(height, y_end + padding_y)
         region = threshold[y0:y1, :]
-        columns = np.flatnonzero(np.count_nonzero(region, axis=0) > 0)
+        column_ink = np.count_nonzero(region, axis=0)
+        columns = np.flatnonzero(
+            column_ink > max(1, int(region.shape[0] * 0.1))
+        )
         if not columns.size:
             continue
         x0 = max(0, int(columns[0]) - padding_x)
