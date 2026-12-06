@@ -256,6 +256,7 @@ export default function TeacherPage() {
       });
       if (!response.ok) throw new Error("Unable to create intervention.");
       setNotice("Remedial intervention saved.");
+      await loadInterventions();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Intervention failed.");
     } finally {

@@ -16,8 +16,8 @@ python ml/evaluate_gsm8k_reasoning.py
 | Dataset | Local status | Intended use |
 |---|---|---|
 | GSM8K/grade-school-math-master | 500 reasoning rows indexed by default; no model evaluation yet | Multi-step reasoning evaluation only |
-| CROHME23 | Up to 5,000 image/InkML pairs indexed; 500-per-split image bundle prepared | Labeled evaluation input for UniMERNet |
-| MathWriting | Up to 5,000 examples per split indexed; capped 500-per-split image bundle prepared | Rasterized-stroke labeled evaluation input for UniMERNet |
+| CROHME23 | Up to 5,000 image/InkML pairs indexed; 500-per-split image bundle prepared | Labeled evaluation input for Uni-MuMER 3B |
+| MathWriting | Up to 5,000 examples per split indexed; capped 500-per-split image bundle prepared | Rasterized-stroke labeled evaluation input for Uni-MuMER 3B |
 | DrawEduMath QA | 11,692 teacher-written QA pairs and 2,030 associated descriptions extracted from the local source CSV | Image-specific teacher evidence for research and human review; not misconception labels |
 | DrawEduMath predictions | Present locally | Not a teacher label; excluded from ground truth |
 | nanote/algebra_misconceptions | 1,130 expression-text rows normalized | Expression evidence only; no misconception labels |
@@ -62,7 +62,7 @@ python ml/evaluate_gsm8k_reasoning.py
   be teacher-reviewed.
 
 - The OCR manifests contain expression-level labels used to prepare labeled
-  evaluation data for UniMERNet. CROHME is capped at 5,000 paired images by
+  evaluation data for Uni-MuMER 3B. CROHME is capped at 5,000 paired images by
   default; MathWriting's OCR manifest is optional and capped at 5,000 examples
   per split by default.
 - CROHME's full expression target comes from the InkML `truth` annotation, not
@@ -207,10 +207,8 @@ This writes `ml/artifacts/mathwriting_crohme_ocr_small.npz` with 500 examples
 per source per split (1,000 per split total), source tags, and source-prefixed
 sample IDs. The current bundle has 12 normalized-formula overlaps between
 train and validation, none between train and test, and one between validation
-and test. The Colab notebook excludes training-overlapping validation formulas
-before early stopping and reports a formula-disjoint test score separately.
-This bounded combined bundle is prepared for UniMERNet evaluation; it is not
-full-dataset training data or a representative benchmark.
+and test. The Uni-MuMER 3B benchmark uses only held-out test rows and does not
+train on this bundle. This bounded data is not a representative benchmark.
 
 Create the optional MathWriting expression manifest with:
 
@@ -229,7 +227,7 @@ The MathWriting archive stores complete expression InkML under `train/`,
 `normalizedLabel` as an alternate transcription, and one `<trace>` per pen
 stroke. `ml/mathwriting_inkml.py` rasterizes those traces to a fixed-size
 grayscale image while preserving pen lifts and aspect ratio. Prepare a bounded
-local bundle for UniMERNet evaluation with:
+local bundle for Uni-MuMER 3B evaluation with:
 
 ```powershell
 python ml/training/prepare_mathwriting_ocr_data.py --max-per-split 500
@@ -243,25 +241,25 @@ or connect to Colab. It takes the first labeled expressions in archive order
 for each split; the capped subset is a preparation/feasibility sample, not a
 benchmark or a substitute for the complete official splits.
 
-## UniMERNet evaluation
+## Uni-MuMER 3B evaluation
 
-The supplied UniMERNet Base checkpoint was loaded with the official
-`unimernet==0.2.3` package in an isolated Python 3.10 CPU environment. The
-checkpoint loaded with no missing or unexpected weights. A balanced
-100-formula evaluation on the prepared validation bundle produced:
+The Colab benchmark in
+[`ml/colab_unimumer_ocr_benchmark.ipynb`](../ml/colab_unimumer_ocr_benchmark.ipynb)
+evaluated the public `phxember/Uni-MuMER-Qwen2.5-VL-3B` checkpoint on a fixed,
+balanced sample of 50 CROHME and 50 MathWriting examples from the held-out test
+split (seed 42). On the Tesla T4, model download and load took 174.6 seconds;
+mean inference latency was 1.176 seconds per image.
 
-| Source | Normalized exact match | CER |
-|---|---:|---:|
-| CROHME (50) | 16/50 (32%) | 0.3962 |
-| MathWriting (50) | 5/50 (10%) | 0.5606 |
-| Overall (100) | 21/100 (21%) | 0.4802 |
+| Source | Strict exact match | Strict CER | Formatting-insensitive exact match | Formatting-insensitive CER |
+|---|---:|---:|---:|---:|
+| CROHME (50) | 0/50 | 0.7768 | 15/50 (30%) | 0.2075 |
+| MathWriting (50) | 0/50 | 0.7991 | 18/50 (36%) | 0.1967 |
+| Overall (100) | 0/100 | 0.7882 | 33/100 (33%) | 0.2016 |
 
-Inference took about 509 seconds. This is a small, preselected sample, not a
-representative benchmark or production-readiness evidence. The prepared
-dataset images use white ink on black, so evaluation inverted them to the
-dark-ink-on-light background expected by UniMERNet. The deployed OCR service
-performs the same polarity normalization when needed. No locally trained OCR
-model is used by the application.
+The formatting-insensitive score removes all whitespace and one outer `$` pair.
+This changes exact-string evaluation only; it is not a semantic equivalence
+check. The sample is small and public, not a representative benchmark or
+production-readiness evidence.
 
 ## Competition `root_code` model
 
@@ -348,12 +346,6 @@ The exact per-class results and fold-level C selections are in
 and anonymized input bundle are
 `ml/notebooks/competition_multilingual_model_experiment.ipynb` and
 `ml/artifacts/competition_text_training_data.zip`.
-
-The local Tesseract OCR engine was checked on 20 sampled training images.
-Mean character similarity to the supplied step transcription was 15% for
-English and 16% for Indonesian; the math-only language model returned no text
-on that sample. This small feasibility check is not a full OCR benchmark, but
-the output was too noisy to add to classifier inputs.
 
 Create a blind review sheet from low-margin out-of-fold examples with:
 

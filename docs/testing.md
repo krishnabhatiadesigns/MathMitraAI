@@ -11,7 +11,7 @@ The most recent executed checks are:
 | Frontend tests | 3 passed, 0 failed | 2 Vitest files |
 | OCR provider/route tests | 9 passed, 0 failed | OCR unit and API route tests |
 | SymPy conformance test | 14 passed, 0 failed | SymPy unit/regression coverage |
-| Curated SymPy benchmark | 16/16 expected statuses matched | 11 determinate decisions + 5 abstentions |
+| Curated SymPy benchmark | 16/16 expected statuses matched | 12 determinate decisions + 4 abstentions |
 
 These numbers are software-test/conformance results. They are not real-student
 learning accuracy, real OCR handwriting accuracy, or classroom model accuracy.
@@ -91,65 +91,28 @@ closed when the calibration sample cannot support its precision floor.
 
 There are separate OCR evidence categories:
 
-- **UniMERNet formula test:** 21/100 exact matches (CER 0.4802) on a small,
-  bounded CROHME/MathWriting sample. This is not a representative real-student
-  or production benchmark.
-- **Tesseract page-text ground-truth benchmark:** 239 paired pages across the
-  supplied PDFs produced 0 exact page matches and 58.323% aggregate character
-  error rate. Probability coverage was 73/93 pages, Linear Algebra 99/103,
-  and Number Theory 67/67. This is a generic page OCR baseline, not UniMERNet
-  accuracy and not a fine-tuned OCR score.
+- **Uni-MuMER 3B formula test:** 0/100 exact LaTeX-string matches (CER 0.7882)
+  on a fixed, balanced held-out sample of 50 CROHME and 50 MathWriting test
+  images (seed 42). Because the model emits inter-token spaces and some labels
+  include outer `$` delimiters, a supplementary formatting-insensitive score
+  that removes all whitespace and one outer `$` pair gives 33/100 exact
+  matches (CER 0.2016). Mean inference latency was 1.176 seconds/image
+  (0.85 images/second) on a Colab Tesla T4; model download and load took
+  174.6 seconds. This small public-data evaluation is not real-student
+  accuracy or a production-readiness result. The sample was run using
+  `ml/colab_unimumer_ocr_benchmark.ipynb`.
 
-UniMERNet was evaluated in Colab on a balanced 100-formula sample from the
-prepared CROHME and MathWriting validation data:
-
-| Source | Normalized exact match | CER |
-|---|---:|---:|
-| CROHME (50) | 16/50 (32%) | 0.3962 |
-| MathWriting (50) | 5/50 (10%) | 0.5606 |
-| Overall (100) | 21/100 (21%) | 0.4802 |
-
-This is a small, preselected sample, not a representative benchmark or a
-production-readiness result. UniMERNet provides no calibrated confidence
-score, so keep transcription confirmation enabled. Run
-`python backend\evaluate_ocr.py` with a JSONL manifest (`source`, `image_path`,
-and `expected_lines`) to evaluate the configured local UniMERNet service on
-additional labeled samples. Generated images are not a substitute for
-handwritten evaluation data.
+Run `python backend\evaluate_ocr.py --manifest <path>` with a JSONL manifest
+(`source`, `image_path`, and `expected_lines`) to evaluate the local Uni-MuMER
+3B service on additional verified handwritten samples. This evaluator only
+reports exact line matches; the Colab notebook also reports CER and inference
+latency.
 
 The OCR API also accepts a PDF at `POST /api/v1/ocr/scan`. It renders at most
-10 pages (20 MB upload limit) to PNG in memory before invoking UniMERNet.
+10 pages (20 MB upload limit) to PNG in memory before invoking Uni-MuMER 3B.
 `backend\tests\test_api.py` covers PDF acceptance, page numbers in returned
 bounding boxes, invalid PDFs, and the page-count limit. PDF-page recognition
 is qualitative unless the content has verified line-level LaTeX labels.
-
-The supplied PDFs and text files can create an experimental weak handwriting
-bundle with:
-
-```powershell
-python ml\training\prepare_pdf_handwriting_ocr_bundle.py
-```
-
-This writes `ml\artifacts\pdf_weak_handwriting_ocr.npz`. It is explicitly marked
-weak supervision and is not verified student data. A CUDA-only TrOCR training
-script fails closed unless weak supervision is explicitly allowed:
-
-```powershell
-python ml\training\fine_tune_trocr_pdf_handwriting.py --allow-weak-supervision
-```
-
-Page-level text benchmarks against supplied marked ground-truth files can be
-run with:
-
-```powershell
-python backend\evaluate_pdf_text_ground_truth.py --dpi 200 --psm 6
-```
-
-The script writes
-`ml\artifacts\pdf_text_ground_truth_benchmark.json`. It uses Tesseract as a
-generic page OCR baseline and reports normalized exact match and character
-error rate; it is not a UniMERNet formula-recognition benchmark. It only
-compares pages that have both a PDF page and a text-file marker.
 
 OCR results are ordered by PDF page, vertical position, and horizontal
 position before analysis. SymPy status is computed independently for each
@@ -169,7 +132,8 @@ python backend\evaluate_sympy_steps.py
 
 The current 16-case conformance run matched the expected status on all cases:
 11/11 supported valid/invalid decisions and 5/5 expected abstentions for
-unsupported syntax, unconfirmed transcription, or low OCR confidence.
+unsupported syntax or unconfirmed transcription. Manually confirming an OCR
+line allows verification even when its model confidence is low.
 Decision coverage was 68.75%. This small hand-authored set is not an estimate
 of real-student or OCR-transcribed solution accuracy.
 

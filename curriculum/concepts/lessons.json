@@ -1,0 +1,100 @@
+{
+  "review_status": "prototype-original-content",
+  "review_note": "Original explanatory material for the prototype fraction concept workspace; not an NCERT chapter, subtopic, or official syllabus map.",
+  "lessons": [
+    {
+      "concept_id": "fractions-understanding",
+      "sections": [
+        {
+          "heading": "What fractions mean",
+          "text": "A fraction describes equal parts of a whole or equal parts of a collection. The denominator names how many equal parts make the whole, and the numerator names how many parts are being considered."
+        },
+        {
+          "heading": "Why fractions matter",
+          "text": "Fractions are used when a whole is shared fairly, when a quantity is measured between whole numbers, and when equivalent amounts are compared."
+        },
+        {
+          "heading": "A useful rule",
+          "text": "Do not call parts fractions unless the parts are equal. The numerator and denominator describe the same whole: changing the whole changes the fraction's meaning."
+        }
+      ],
+      "worked_examples": [
+        {
+          "prompt": "A strip has 5 equal parts. 2 parts are shaded.",
+          "steps": [
+            "Count the shaded parts: 2.",
+            "Count all equal parts: 5.",
+            "Place the count for the shaded parts above the fraction bar.",
+            "Place the total equal parts below the fraction bar."
+          ],
+          "answer": "2/5",
+          "explanation": "The shaded fraction is 2/5 because 2 of 5 equal parts are shaded."
+        }
+      ],
+      "visualization": "fraction-bar"
+    },
+    {
+      "concept_id": "equivalent-fractions",
+      "sections": [
+        {
+          "heading": "What equivalent fractions mean",
+          "text": "Equivalent fractions represent the same value even when their numerators and denominators differ."
+        },
+        {
+          "heading": "Creating an equivalent fraction",
+          "text": "Multiply or divide both numerator and denominator by the same non-zero number. Multiplying or dividing only one term changes the value."
+        },
+        {
+          "heading": "Checking an answer",
+          "text": "Two fractions are equivalent if they simplify to the same value or if their cross-products are equal."
+        }
+      ],
+      "worked_examples": [
+        {
+          "prompt": "Complete 3/5 = ?/10.",
+          "steps": [
+            "Compare the denominators: 5 becomes 10.",
+            "The denominator has been multiplied by 2.",
+            "Multiply the numerator by the same factor: 3 x 2.",
+            "The missing numerator is 6."
+          ],
+          "answer": "6/10",
+          "explanation": "Multiply both terms of 3/5 by 2 to obtain 6/10."
+        }
+      ],
+      "visualization": "fraction-number-line"
+    },
+    {
+      "concept_id": "adding-unlike-fractions",
+      "sections": [
+        {
+          "heading": "Why unlike denominators matter",
+          "text": "Fractions can only be added directly when they describe equal-sized parts. Unlike denominators name different-sized parts."
+        },
+        {
+          "heading": "The common-denominator method",
+          "text": "Find a common denominator, rewrite each fraction with that denominator, add the numerators, keep the denominator, and simplify if possible."
+        },
+        {
+          "heading": "A first check",
+          "text": "After simplifying, compare the result with a rough estimate. For example, 1/4 + 1/2 should be more than 1/2 and less than 1."
+        }
+      ],
+      "worked_examples": [
+        {
+          "prompt": "Find 1/4 + 1/2.",
+          "steps": [
+            "Choose denominator 4 because 4 is a multiple of 2.",
+            "Rewrite 1/2 as 2/4.",
+            "Add the numerators: 1 + 2 = 3.",
+            "Keep the common denominator: 3/4.",
+            "Check whether 3/4 can be simplified."
+          ],
+          "answer": "3/4",
+          "explanation": "1/4 and 2/4 have equal-sized parts, so their sum is 3/4."
+        }
+      ],
+      "visualization": "common-denominator"
+    }
+  ]
+}

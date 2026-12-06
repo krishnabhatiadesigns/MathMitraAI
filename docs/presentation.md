@@ -11,10 +11,10 @@ prerequisite, or insufficient evidence. A platform should not stop at "wrong".
 2. Submit an incorrect answer.
 3. Show the explanation and prerequisite follow-up.
 4. Complete the result and mastery band.
-5. Start the local UniMERNet service, scan a one-line sample and manually
-   confirm the transcription. If reporting evaluation, state that it achieved
-   21/100 normalized exact matches (CER 0.4802) on a small balanced sample;
-   do not present this as production accuracy.
+5. Start the local Uni-MuMER 3B service, scan a one-line sample and manually
+   confirm the transcription. Its small 100-image test sample scored 33/100
+   exact (formatting-insensitive, CER 0.2016); strict LaTeX-string exact match
+   was 0/100. Do not present this as production accuracy.
 6. Log in and show persistent student progress.
 
 ## 3. Intelligence — 1 minute
@@ -50,5 +50,4 @@ mappings.
    clearly labelled teacher demo summary.
 4. **Honest scope (10 seconds):** Explain that the curriculum and misconception
    model are prototypes; real teacher-reviewed labels are still pending and
-   UniMERNet's measured sample performance is too limited for production
-   accuracy claims.
+   Uni-MuMER 3B's measured sample is too small for production accuracy claims.

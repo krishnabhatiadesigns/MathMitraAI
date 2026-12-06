@@ -1,7 +1,16 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -28,6 +37,8 @@ class User(Base):
         default="in-ncert-cbse",
     )
     educational_level: Mapped[str] = mapped_column(String(50), default="middle")
+    selected_class: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_concept_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,
@@ -66,6 +77,12 @@ class AssessmentSession(Base):
     user_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
     owner_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     concept_id: Mapped[str] = mapped_column(String(100), index=True)
+    test_type: Mapped[str] = mapped_column(String(30), default="adaptive", index=True)
+    test_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    chapter_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    subtopic_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    revision_of_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    bug_bank_entry_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     question_queue: Mapped[str] = mapped_column(Text)
     asked_question_ids: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(20), default="in_progress", index=True)
@@ -90,18 +107,45 @@ class AssessmentAttempt(Base):
     session_id: Mapped[str] = mapped_column(String(36), index=True)
     user_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
     question_id: Mapped[str] = mapped_column(String(100), index=True)
+    question_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expected_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer_explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     concept_id: Mapped[str] = mapped_column(String(100), index=True)
     response: Mapped[str] = mapped_column(Text)
+    working_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     correct: Mapped[bool] = mapped_column(Boolean)
     time_taken_ms: Mapped[int] = mapped_column(Integer, default=0)
     confidence_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    reflection_category: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    partial_attempt: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reflection_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     difficulty: Mapped[str] = mapped_column(String(30))
     is_prerequisite: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,
     )
+
+
+class AssessmentWorkingUpload(Base):
+    __tablename__ = "assessment_working_uploads"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    student_id: Mapped[str] = mapped_column(String(36), index=True)
+    assessment_id: Mapped[str] = mapped_column(String(36), index=True)
+    question_id: Mapped[str] = mapped_column(String(100), index=True)
+    attempt_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    file_data: Mapped[bytes] = mapped_column(LargeBinary)
+    ocr_lines: Mapped[str] = mapped_column(Text)
+    confirmed_lines: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
 class MisconceptionPrediction(Base):
@@ -136,9 +180,49 @@ class BugBankEntry(Base):
     error_tag: Mapped[str] = mapped_column(String(100), index=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    next_review_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     count: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(20), default="persisting")
     correct_streak: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class BugBankOccurrence(Base):
+    __tablename__ = "bug_bank_occurrences"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+    )
+    entry_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("bug_bank_entries.id", ondelete="CASCADE"),
+        index=True,
+    )
+    attempt_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("assessment_attempts.id", ondelete="CASCADE"),
+        unique=True,
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+    )
+    source: Mapped[str] = mapped_column(String(40), default="adaptive_assessment")
+    concept_id: Mapped[str] = mapped_column(String(100), index=True)
+    question_id: Mapped[str] = mapped_column(String(100), index=True)
+    question_prompt: Mapped[str] = mapped_column(Text)
+    response: Mapped[str] = mapped_column(Text)
+    error_category: Mapped[str] = mapped_column(String(100))
+    priority_at_time: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+    )
 
 
 class ClassRoom(Base):

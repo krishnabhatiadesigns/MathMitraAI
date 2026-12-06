@@ -354,7 +354,7 @@ def mathwriting_expression_index(max_rows_per_split: int = 5000) -> dict:
         "note": (
             "Full expression labels are taken from InkML annotations, preserving "
             "the official train, valid, and test splits. Inputs are online strokes "
-            "that must be rasterized before UniMERNet image-to-LaTeX evaluation."
+            "that must be rasterized before Uni-MuMER 3B image-to-LaTeX evaluation."
         ),
     }
 
@@ -668,7 +668,7 @@ def main() -> None:
     parser.add_argument(
         "--mathwriting-ocr",
         action="store_true",
-        help="Index full MathWriting expression labels for UniMERNet evaluation.",
+        help="Index full MathWriting expression labels for Uni-MuMER 3B evaluation.",
     )
     parser.add_argument(
         "--mathwriting-ocr-limit-per-split",

@@ -3,7 +3,10 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import HomePage from "./pages/HomePage";
 
 const LearningPage = lazy(() => import("./pages/LearningPage"));
+const CurriculumPage = lazy(() => import("./pages/CurriculumPage"));
 const TeacherPage = lazy(() => import("./pages/TeacherPage"));
+const TestScoresPage = lazy(() => import("./pages/TestScoresPage"));
+const BugBankPage = lazy(() => import("./pages/BugBankPage"));
 
 export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">(
@@ -35,10 +38,34 @@ export default function App() {
           }
         />
         <Route
+          path="/curriculum"
+          element={
+            <Suspense fallback={<p className="workspace-loading">Loading curriculum...</p>}>
+              <CurriculumPage />
+            </Suspense>
+          }
+        />
+        <Route
           path="/teacher"
           element={
             <Suspense fallback={<p className="workspace-loading">Loading teacher workspace...</p>}>
               <TeacherPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/scores"
+          element={
+            <Suspense fallback={<p className="workspace-loading">Loading your scores...</p>}>
+              <TestScoresPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/bug-bank"
+          element={
+            <Suspense fallback={<p className="workspace-loading">Loading your Bug Bank...</p>}>
+              <BugBankPage />
             </Suspense>
           }
         />

@@ -256,6 +256,206 @@
         "3/10": "added_numerators_without_scaling",
         "7/10": "subtracted_one_numerator"
       }
+    },
+    {
+      "id": "frac-018",
+      "concept_id": "fractions-understanding",
+      "difficulty": "foundation",
+      "prompt": "A box has 8 equal sections. If 3 sections are shaded, what fraction is shaded?",
+      "answer": "3/8",
+      "options": ["3/8", "5/8", "8/3", "3/5"],
+      "visual": null,
+      "explanation": "The shaded count is the numerator and the eight equal sections are the denominator.",
+      "distractor_tags": {
+        "5/8": "used_unshaded_sections",
+        "8/3": "reversed_numerator_and_denominator",
+        "3/5": "used_shaded_and_unshaded_as_only_whole"
+      }
+    },
+    {
+      "id": "frac-019",
+      "concept_id": "fractions-understanding",
+      "difficulty": "application",
+      "prompt": "A ribbon is divided into 6 equal parts. 4 parts are coloured. What fraction is coloured?",
+      "answer": "2/3",
+      "options": ["2/3", "4/6", "4/10", "6/4"],
+      "visual": null,
+      "explanation": "4/6 has a common factor of 2, so it simplifies to 2/3.",
+      "distractor_tags": {
+        "4/6": "did_not_simplify",
+        "4/10": "added_unselected_information",
+        "6/4": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-020",
+      "concept_id": "fractions-understanding",
+      "difficulty": "advanced",
+      "prompt": "Which statement correctly describes the fraction 7/12?",
+      "answer": "7 parts out of 12 equal parts",
+      "options": [
+        "7 parts out of 12 equal parts",
+        "12 parts out of 7 equal parts",
+        "7 divided by 5",
+        "5 parts out of 12 equal parts"
+      ],
+      "visual": null,
+      "explanation": "The numerator 7 counts selected parts and the denominator 12 counts all equal parts.",
+      "distractor_tags": {
+        "12 parts out of 7 equal parts": "reversed_numerator_and_denominator",
+        "7 divided by 5": "used_difference_as_denominator",
+        "5 parts out of 12 equal parts": "used_difference_as_numerator"
+      }
+    },
+    {
+      "id": "frac-021",
+      "concept_id": "fractions-understanding",
+      "difficulty": "foundation",
+      "prompt": "A square is partitioned into 10 equal triangles. 6 triangles are shaded. What fraction is shaded?",
+      "answer": "3/5",
+      "options": ["3/5", "6/10", "4/10", "10/6"],
+      "visual": null,
+      "explanation": "Both 6 and 10 can be divided by 2, so 6/10 simplifies to 3/5.",
+      "distractor_tags": {
+        "6/10": "did_not_simplify",
+        "4/10": "used_unshaded_parts",
+        "10/6": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-022",
+      "concept_id": "fractions-understanding",
+      "difficulty": "application",
+      "prompt": "What fraction of a day is 6 hours?",
+      "answer": "1/4",
+      "options": ["1/4", "6/12", "6/18", "1/6"],
+      "visual": null,
+      "explanation": "A day has 24 hours, so 6/24 simplifies to 1/4.",
+      "distractor_tags": {
+        "6/12": "used_half_a_day_incorrectly",
+        "6/18": "subtracted_working_hours",
+        "1/6": "used_wrong_number_of_hours"
+      }
+    },
+    {
+      "id": "frac-023",
+      "concept_id": "fractions-understanding",
+      "difficulty": "advanced",
+      "prompt": "A 12-piece pizza has 9 pieces remaining. What fraction of the pizza remains?",
+      "answer": "3/4",
+      "options": ["3/4", "9/12", "9/3", "1/4"],
+      "visual": null,
+      "explanation": "9/12 simplifies by dividing numerator and denominator by 3 to get 3/4.",
+      "distractor_tags": {
+        "9/12": "did_not_simplify",
+        "9/3": "reversed_remaining_and_removed_parts",
+        "1/4": "used_eaten_fraction"
+      }
+    },
+    {
+      "id": "frac-024",
+      "concept_id": "fractions-understanding",
+      "difficulty": "foundation",
+      "prompt": "What fraction of 12 apples is 3 apples?",
+      "answer": "1/4",
+      "options": ["1/4", "3/12", "3/9", "9/12"],
+      "visual": null,
+      "explanation": "3/12 simplifies to 1/4.",
+      "distractor_tags": {
+        "3/12": "did_not_simplify",
+        "3/9": "used_remaining_apples_as_denominator",
+        "9/12": "used_remaining_apples"
+      }
+    },
+    {
+      "id": "frac-025",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "foundation",
+      "prompt": "Which fraction is equivalent to 3/5?",
+      "answer": "6/10",
+      "options": ["6/10", "3/10", "6/5", "5/6"],
+      "visual": null,
+      "explanation": "Multiply numerator and denominator of 3/5 by 2.",
+      "distractor_tags": {
+        "3/10": "changed_denominator_only",
+        "6/5": "changed_both_terms_unequally",
+        "5/6": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-026",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "application",
+      "prompt": "Complete: 5/6 = 20/?",
+      "answer": "24",
+      "options": ["24", "20", "21", "30"],
+      "visual": null,
+      "explanation": "The numerator was multiplied by 4, so multiply 6 by 4 to obtain 24.",
+      "distractor_tags": {
+        "20": "copied_numerator_as_denominator",
+        "21": "added_numerator_change",
+        "30": "used_wrong_scale_factor"
+      }
+    },
+    {
+      "id": "frac-027",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "advanced",
+      "prompt": "Simplify 18/27 to lowest terms.",
+      "answer": "2/3",
+      "options": ["2/3", "6/9", "9/13", "3/2"],
+      "visual": null,
+      "explanation": "Divide numerator and denominator by 9.",
+      "distractor_tags": {
+        "6/9": "stopped_before_lowest_terms",
+        "9/13": "subtracted_terms",
+        "3/2": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-028",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "foundation",
+      "prompt": "Which fraction is equivalent to 5/10?",
+      "answer": "1/2",
+      "options": ["1/2", "5/5", "2/5", "10/5"],
+      "visual": null,
+      "explanation": "Divide numerator and denominator of 5/10 by 5.",
+      "distractor_tags": {
+        "5/5": "did_not_keep_value",
+        "2/5": "changed_denominator_only",
+        "10/5": "reversed_numerator_and_denominator"
+      }
+    },
+    {
+      "id": "frac-029",
+      "concept_id": "equivalent-fractions",
+      "difficulty": "application",
+      "prompt": "Complete: 7/8 = ?/24",
+      "answer": "21",
+      "options": ["21", "14", "20", "22"],
+      "visual": null,
+      "explanation": "The denominator was multiplied by 3, so multiply the numerator 7 by 3.",
+      "distractor_tags": {
+        "14": "doubled_instead_of_tripled",
+        "20": "used_numerator_plus_denominator_change",
+        "22": "added_denominator_change"
+      }
+    },
+    {
+      "id": "frac-030",
+      "concept_id": "adding-unlike-fractions",
+      "difficulty": "advanced",
+      "prompt": "Find 7/12 + 5/18 in simplest form.",
+      "answer": "31/36",
+      "options": ["31/36", "12/30", "12/36", "35/36"],
+      "visual": null,
+      "explanation": "Use denominator 36: 7/12 = 21/36 and 5/18 = 10/36, giving 31/36.",
+      "distractor_tags": {
+        "12/30": "added_numerators_and_denominators",
+        "12/36": "added_numerators_without_scaling",
+        "35/36": "scaled_only_one_fraction"
+      }
     }
   ]
 }

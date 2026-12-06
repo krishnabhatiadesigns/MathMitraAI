@@ -56,6 +56,8 @@ type AuthUser = {
   role: "student" | "teacher";
   curriculum_profile_id: string;
   educational_level: string;
+  selected_class?: number | null;
+  current_concept_id?: string | null;
 };
 
 type AuthResponse = {
@@ -69,19 +71,57 @@ type StudentDashboard = {
   average_score: number;
   recent_assessments: AssessmentResult[];
   weak_concepts: string[];
+  topic_mastery: TopicMasterySummary[];
+};
+
+type TopicMasterySummary = {
+  concept_id: string;
+  concept_name: string;
+  assessment_count: number;
+  average_score: number;
+  status: "in_progress" | "mastered";
+  last_assessed: string;
 };
 
 type BugBankResponse = {
   entries: {
+    id: string;
     concept_id: string;
     concept_name: string;
     error_tag: string;
     first_seen: string;
     last_seen: string;
+    next_review_at: string | null;
     count: number;
     status: "persisting" | "improving" | "resolved" | "reappeared";
+    priority: "low" | "medium" | "high" | "critical";
   }[];
   confidence_patterns: Record<string, number>;
+};
+
+type BugBankEntryDetails = {
+  id: string;
+  concept_name: string;
+  error_tag: string;
+  next_review_at: string | null;
+  count: number;
+  priority: "low" | "medium" | "high" | "critical";
+  occurrences: {
+    source: string;
+    question_id: string;
+    question_prompt: string;
+    response: string;
+    expected_answer: string;
+    explanation: string;
+    working_text: string | null;
+    reflection_category: string | null;
+    reflection_note: string | null;
+    attempt_id: string;
+    assessment_id: string;
+    error_category: string;
+    priority_at_time: string;
+    created_at: string;
+  }[];
 };
 
 type TutorResponse = {
@@ -198,6 +238,9 @@ export default function HomePage() {
   const [studentDashboard, setStudentDashboard] =
     useState<StudentDashboard | null>(null);
   const [bugBank, setBugBank] = useState<BugBankResponse | null>(null);
+  const [bugBankEntryDetails, setBugBankEntryDetails] =
+    useState<BugBankEntryDetails | null>(null);
+  const [bugBankEntryMessage, setBugBankEntryMessage] = useState("");
   const [tutorQuestion, setTutorQuestion] = useState(
     "How do I add 1/4 and 1/2?",
   );
@@ -408,7 +451,26 @@ export default function HomePage() {
     setAuthUser(null);
     setStudentDashboard(null);
     setBugBank(null);
+    setBugBankEntryDetails(null);
     setTeacherDashboard(null);
+  }
+
+  async function loadBugBankEntry(entryId: string) {
+    setBugBankEntryMessage("");
+    try {
+      const response = await fetch(`/api/v1/student/bug-bank/${entryId}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = (await response.json()) as BugBankEntryDetails & { detail?: string };
+      if (!response.ok) {
+        throw new Error(data.detail ?? "Unable to load mistake history.");
+      }
+      setBugBankEntryDetails(data);
+    } catch (error) {
+      setBugBankEntryMessage(
+        error instanceof Error ? error.message : "Unable to load mistake history.",
+      );
+    }
   }
 
   async function resetDemo() {
@@ -815,6 +877,10 @@ export default function HomePage() {
         </a>
         <nav className="app-nav" aria-label="Main navigation">
           <Link to="/learn">Learning paths</Link>
+          <Link to="/curriculum">My curriculum</Link>
+          <Link to="/scores">My Test Scores</Link>
+          <Link to="/bug-bank">My Bug Bank</Link>
+          <Link to="/learn#revision-center">Revision Centre</Link>
           <Link to="/teacher">Teacher workspace</Link>
         </nav>
         <div className="topbar-actions">
@@ -999,6 +1065,26 @@ export default function HomePage() {
           <div>
             <p className="eyebrow">Your learning summary</p>
             <h3>Welcome back, {authUser.name}</h3>
+            <p className="student-class-summary">
+              {authUser.selected_class
+                ? `Selected class: ${authUser.selected_class}`
+                : "Choose your class to set up your learning path."}
+            </p>
+            <Link className="curriculum-link" to="/curriculum">
+              {authUser.selected_class ? "View my curriculum" : "Select my class"}
+            </Link>
+            <Link className="curriculum-link" to="/scores">
+              My Test Scores
+            </Link>
+            <Link className="curriculum-link" to="/bug-bank">
+              My Bug Bank
+            </Link>
+            <Link className="curriculum-link" to="/learn#revision-center">
+              Revision Centre
+            </Link>
+            <a className="curriculum-link" href="#topic-mastery">
+              My Progress
+            </a>
           </div>
           <div className="dashboard-metrics">
             <div>
@@ -1017,8 +1103,51 @@ export default function HomePage() {
         </section>
       )}
 
+      {authUser?.role === "student" && studentDashboard && (
+        <section className="account-panel topic-mastery-panel" id="topic-mastery">
+          <div className="topic-mastery-heading">
+            <div>
+              <p className="eyebrow">My Progress</p>
+              <h3>Topic mastery</h3>
+            </div>
+            <p>
+              Mastery is based on at least three independent assessments with an
+              average score of 85% or higher. Revisions and targeted practice do
+              not count as independent evidence.
+            </p>
+          </div>
+          {studentDashboard.topic_mastery.length > 0 ? (
+            <ul className="topic-mastery-list">
+              {studentDashboard.topic_mastery.map((topic) => (
+                <li key={topic.concept_id}>
+                  <div>
+                    <strong>{topic.concept_name}</strong>
+                    <span>
+                      {topic.assessment_count} independent{" "}
+                      {topic.assessment_count === 1 ? "assessment" : "assessments"}
+                      {" · "}Last assessed{" "}
+                      {new Date(topic.last_assessed).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <div className="topic-mastery-result">
+                    <strong>{topic.average_score}%</strong>
+                    <span className={`topic-mastery-status ${topic.status}`}>
+                      {topic.status === "mastered" ? "Mastered" : "In progress"}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="topic-mastery-empty">
+              Complete an assessment to start tracking topic mastery.
+            </p>
+          )}
+        </section>
+      )}
+
       {authUser?.role === "student" && bugBank && (
-        <section className="account-panel bug-bank-panel">
+        <section className="account-panel bug-bank-panel" id="bug-bank">
           <div>
             <p className="eyebrow">Private learning reflection</p>
             <h3>Your Bug Bank</h3>
@@ -1035,14 +1164,67 @@ export default function HomePage() {
           {bugBank.entries.length > 0 ? (
             <ul className="bug-bank-list">
               {bugBank.entries.map((entry) => (
-                <li key={`${entry.concept_id}-${entry.error_tag}`}>
+                <li key={entry.id}>
                   <strong>{entry.concept_name}</strong> · {entry.error_tag.replace(/_/g, " ")}
-                  <span>{entry.status} · observed {entry.count} time{entry.count === 1 ? "" : "s"}</span>
+                  <span>
+                    {entry.priority} priority · {entry.status} · observed {entry.count} time{entry.count === 1 ? "" : "s"}
+                    {entry.next_review_at
+                      ? ` · next review ${new Date(entry.next_review_at).toLocaleDateString()}`
+                      : ""}
+                  </span>
+                  <button type="button" onClick={() => void loadBugBankEntry(entry.id)}>
+                    View occurrences
+                  </button>
                 </li>
               ))}
             </ul>
           ) : (
             <p>No recurring error patterns recorded yet. Keep practicing.</p>
+          )}
+          {bugBankEntryMessage && (
+            <p className="workspace-feedback" role="alert">{bugBankEntryMessage}</p>
+          )}
+          {bugBankEntryDetails && (
+            <section className="bug-bank-entry-details" aria-label="Mistake occurrence history">
+              <div>
+                <h4>{bugBankEntryDetails.concept_name} · {bugBankEntryDetails.error_tag.replace(/_/g, " ")}</h4>
+                <p>
+                  {bugBankEntryDetails.priority} priority · {bugBankEntryDetails.count} occurrence{bugBankEntryDetails.count === 1 ? "" : "s"}
+                  {bugBankEntryDetails.next_review_at
+                    ? ` · next review ${new Date(bugBankEntryDetails.next_review_at).toLocaleDateString()}`
+                    : ""}
+                </p>
+              </div>
+              {bugBankEntryDetails.occurrences.length > 0 ? (
+                <ol>
+                  {bugBankEntryDetails.occurrences.map((occurrence) => (
+                    <li key={`${occurrence.question_id}-${occurrence.created_at}`}>
+                      <strong>{occurrence.question_prompt}</strong>
+                      <span>
+                        Answer: {occurrence.response} · {occurrence.error_category.replace(/_/g, " ")} · {occurrence.priority_at_time} priority
+                      </span>
+                      <span>Correct answer: {occurrence.expected_answer}</span>
+                      <span>Explanation: {occurrence.explanation}</span>
+                      {occurrence.working_text && <span>Working: {occurrence.working_text}</span>}
+                      {occurrence.reflection_category && (
+                        <span>
+                          Reflection: {occurrence.reflection_category.replace(/_/g, " ")}
+                          {occurrence.reflection_note ? ` · ${occurrence.reflection_note}` : ""}
+                        </span>
+                      )}
+                      <span>
+                        Assessment {occurrence.assessment_id} · attempt {occurrence.attempt_id}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p>Historical attempts are recorded in the Bug Bank, but detailed occurrences were not retained.</p>
+              )}
+              <button type="button" onClick={() => setBugBankEntryDetails(null)}>
+                Close history
+              </button>
+            </section>
           )}
         </section>
       )}

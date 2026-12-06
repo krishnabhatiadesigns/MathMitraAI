@@ -9,7 +9,15 @@ from sqlalchemy import create_engine, inspect, text
 import pytest
 
 from backend.app.database import SessionLocal
-from backend.app.models import AssessmentAttempt, MisconceptionPrediction
+from backend.app.models import (
+    AssessmentAttempt,
+    AssessmentHistory,
+    AssessmentSession,
+    AssessmentWorkingUpload,
+    BugBankEntry,
+    BugBankOccurrence,
+    MisconceptionPrediction,
+)
 import backend.app.main as main_module
 from backend.app.main import app, load_questions, verify_question_answer
 
@@ -101,6 +109,118 @@ def test_curriculum_profiles_distinguish_prototype_from_planned() -> None:
     assert "no syllabus mappings" in by_id["international-ib"]["content_review"]
 
 
+def test_ncert_class_catalog_does_not_invent_unreviewed_chapters() -> None:
+    classes = client.get("/api/v1/curriculum/classes")
+
+    assert classes.status_code == 200
+    assert [item["grade"] for item in classes.json()["classes"]] == [6, 7, 8]
+    assert all(
+        item["chapter_data_status"] == "pending_academic_review"
+        for item in classes.json()["classes"]
+    )
+
+    chapters = client.get("/api/v1/curriculum/classes/6/chapters")
+    assert chapters.status_code == 200
+    assert chapters.json()["chapters"] == []
+    assert chapters.json()["content_review"] == "pending_academic_review"
+    assert "withheld" in chapters.json()["notice"]
+    assert client.get("/api/v1/curriculum/classes/9/chapters").status_code == 404
+
+
+def test_student_class_selection_persists_and_is_role_protected() -> None:
+    headers = create_auth_headers(f"class-selection-{uuid4()}@example.test")
+
+    selected = client.put(
+        "/api/v1/student/class",
+        headers=headers,
+        json={"grade": 7},
+    )
+
+    assert selected.status_code == 200
+    assert selected.json()["selected_class"] == 7
+    assert client.get("/api/v1/auth/me", headers=headers).json()["selected_class"] == 7
+    assert client.put(
+        "/api/v1/student/class",
+        headers=headers,
+        json={"grade": 5},
+    ).status_code == 422
+
+    teacher_headers = create_auth_headers(
+        f"class-selection-teacher-{uuid4()}@example.test",
+        role="teacher",
+    )
+    assert client.put(
+        "/api/v1/student/class",
+        headers=teacher_headers,
+        json={"grade": 7},
+    ).status_code == 403
+
+
+def test_student_learning_position_is_saved_and_validated() -> None:
+    headers = create_auth_headers(f"learning-position-{uuid4()}@example.test")
+
+    saved = client.put(
+        "/api/v1/student/learning-position",
+        headers=headers,
+        json={"concept_id": "equivalent-fractions"},
+    )
+
+    assert saved.status_code == 200
+    assert saved.json()["current_concept_id"] == "equivalent-fractions"
+    assert client.get("/api/v1/auth/me", headers=headers).json()[
+        "current_concept_id"
+    ] == "equivalent-fractions"
+    assert client.put(
+        "/api/v1/student/learning-position",
+        headers=headers,
+        json={"concept_id": "not-a-curriculum-concept"},
+    ).status_code == 404
+
+
+def test_initialize_database_adds_student_class_without_losing_users(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    legacy_engine = create_engine(f"sqlite:///{tmp_path / 'legacy-users.db'}")
+    with legacy_engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE users ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "name VARCHAR(120) NOT NULL, "
+                "email VARCHAR(255) NOT NULL UNIQUE, "
+                "password_hash VARCHAR(255) NOT NULL, "
+                "role VARCHAR(20) NOT NULL, "
+                "curriculum_profile_id VARCHAR(100) NOT NULL, "
+                "educational_level VARCHAR(50) NOT NULL, "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO users (id, name, email, password_hash, role, "
+                "curriculum_profile_id, educational_level, created_at) "
+                "VALUES ('legacy-user', 'Legacy Student', 'legacy@example.test', "
+                "'hash', 'student', 'in-ncert-cbse', 'middle', CURRENT_TIMESTAMP)"
+            )
+        )
+
+    monkeypatch.setattr(main_module, "engine", legacy_engine)
+    main_module.initialize_database()
+    columns = {
+        column["name"]
+        for column in inspect(legacy_engine).get_columns("users")
+    }
+    assert "selected_class" in columns
+    assert "current_concept_id" in columns
+    with legacy_engine.connect() as connection:
+        row = connection.execute(
+            text("SELECT name, selected_class FROM users WHERE id = 'legacy-user'")
+        ).one()
+    assert row == ("Legacy Student", None)
+    legacy_engine.dispose()
+
+
 def test_concepts_expose_prerequisite_graph() -> None:
     response = client.get("/api/v1/curriculum/concepts")
 
@@ -110,6 +230,118 @@ def test_concepts_expose_prerequisite_graph() -> None:
         "fractions-understanding",
         "equivalent-fractions",
     ]
+
+
+def test_original_concept_lesson_exposes_sections_examples_and_guided_practice() -> None:
+    headers = create_auth_headers(f"lesson-{uuid4()}@example.test")
+    response = client.get(
+        "/api/v1/curriculum/concepts/adding-unlike-fractions/lesson",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    lesson = response.json()
+    assert lesson["concept_id"] == "adding-unlike-fractions"
+    assert lesson["learning_status"] in {"not_started", "learning"}
+    assert len(lesson["sections"]) >= 3
+    assert len(lesson["worked_examples"]) >= 1
+    assert len(lesson["guided_practice"]) >= 3
+    assert lesson["worked_examples"][0]["answer"] == "3/4"
+    assert lesson["visualization"] == "common-denominator"
+    assert client.get(
+        "/api/v1/curriculum/concepts/unknown-lesson/lesson",
+        headers=headers,
+    ).status_code == 404
+
+
+def test_formal_subtopic_and_chapter_tests_use_fixed_question_counts() -> None:
+    headers = create_auth_headers(f"formal-tests-{uuid4()}@example.test")
+
+    subtopic = client.post(
+        "/api/v1/assessments/subtopic-test",
+        headers=headers,
+        json={"concept_id": "adding-unlike-fractions"},
+    )
+    assert subtopic.status_code == 200
+    subtopic_data = subtopic.json()
+    assert subtopic_data["test_type"] == "subtopic_test"
+    assert subtopic_data["remaining"] == 5
+
+    subtopic_answers = 0
+    subtopic_question = subtopic_data["question"]
+    subtopic_assessment_id = subtopic_data["assessment_id"]
+    questions = {item["id"]: item for item in load_questions()}
+    while True:
+        answer = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": subtopic_assessment_id,
+                "question_id": subtopic_question["id"],
+                "response": str(questions[subtopic_question["id"]]["answer"]),
+                "confidence_before": 3,
+            },
+        )
+        assert answer.status_code == 200
+        subtopic_answers += 1
+        if answer.json()["complete"]:
+            break
+        subtopic_question = answer.json()["question"]
+    assert subtopic_answers == 5
+    subtopic_result = client.get(
+        f"/api/v1/assessments/results/{subtopic_assessment_id}",
+        headers=headers,
+    )
+    assert subtopic_result.status_code == 200
+    subtopic_result_data = subtopic_result.json()
+    assert subtopic_result_data["subtopic_performance"]
+    assert subtopic_result_data["difficulty_performance"]
+    assert subtopic_result_data["confidence_distribution"]
+
+    chapter = client.post(
+        "/api/v1/assessments/chapter-test",
+        headers=headers,
+        json={"chapter_id": "prototype-fractions"},
+    )
+    assert chapter.status_code == 200
+    chapter_data = chapter.json()
+    assert chapter_data["test_type"] == "chapter_test"
+    assert chapter_data["remaining"] == 30
+
+    chapter_answers = 0
+    chapter_question = chapter_data["question"]
+    chapter_assessment_id = chapter_data["assessment_id"]
+    while True:
+        answer = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": chapter_assessment_id,
+                "question_id": chapter_question["id"],
+                "response": str(questions[chapter_question["id"]]["answer"]),
+                "confidence_before": 3,
+            },
+        )
+        assert answer.status_code == 200
+        chapter_answers += 1
+        if answer.json()["complete"]:
+            break
+        chapter_question = answer.json()["question"]
+    assert chapter_answers == 30
+    chapter_result = client.get(
+        f"/api/v1/assessments/results/{chapter_assessment_id}",
+        headers=headers,
+    )
+    assert chapter_result.status_code == 200
+
+    history = client.get("/api/v1/student/assessments", headers=headers)
+    assert history.status_code == 200
+    test_items = {
+        item["assessment_id"]: item
+        for item in history.json()["assessments"]
+    }
+    assert test_items[subtopic_assessment_id]["test_type"] == "subtopic_test"
+    assert test_items[chapter_assessment_id]["test_type"] == "chapter_test"
 
 
 def test_adaptive_assessment_returns_result_and_explanation() -> None:
@@ -284,6 +516,69 @@ def test_registration_login_and_dashboard_history() -> None:
     assert dashboard.status_code == 200
     assert dashboard.json()["user"]["email"] == email
     assert dashboard.json()["assessments_completed"] >= 1
+
+
+def test_student_dashboard_mastery_excludes_non_independent_evidence() -> None:
+    headers = create_auth_headers(
+        f"topic-mastery-evidence-{uuid4()}@example.test"
+    )
+    student_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    concept_id = "adding-unlike-fractions"
+
+    def add_assessment(
+        session_id: str,
+        revision_of_id: str | None = None,
+        bug_bank_entry_id: str | None = None,
+    ) -> None:
+        with SessionLocal() as db:
+            db.add(
+                AssessmentSession(
+                    id=session_id,
+                    user_id=student_id,
+                    concept_id=concept_id,
+                    revision_of_id=revision_of_id,
+                    bug_bank_entry_id=bug_bank_entry_id,
+                    question_queue="[]",
+                    asked_question_ids="[]",
+                    status="completed",
+                )
+            )
+            db.add(
+                AssessmentHistory(
+                    user_id=student_id,
+                    concept_id=concept_id,
+                    assessment_id=session_id,
+                    correct=5,
+                    total=5,
+                    score_percent=100,
+                    mastery_band="secure",
+                )
+            )
+            db.commit()
+
+    first_assessment_id = str(uuid4())
+    add_assessment(first_assessment_id)
+    add_assessment(str(uuid4()), revision_of_id=first_assessment_id)
+    add_assessment(str(uuid4()), bug_bank_entry_id=str(uuid4()))
+
+    dashboard = client.get("/api/v1/student/dashboard", headers=headers)
+    assert dashboard.status_code == 200
+    topic = dashboard.json()["topic_mastery"][0]
+    assert topic["assessment_count"] == 1
+    assert topic["status"] == "in_progress"
+
+    add_assessment(str(uuid4()))
+    add_assessment(str(uuid4()))
+
+    dashboard = client.get("/api/v1/student/dashboard", headers=headers)
+    topic = next(
+        item
+        for item in dashboard.json()["topic_mastery"]
+        if item["concept_id"] == concept_id
+    )
+    assert topic["assessment_count"] == 3
+    assert topic["average_score"] == 100
+    assert topic["status"] == "mastered"
 
 
 def test_me_requires_authentication() -> None:
@@ -857,6 +1152,382 @@ def test_confidence_and_bug_bank_updates_from_attempts() -> None:
     assert result["confidence_patterns"]["unsure_right"] == 1
 
 
+def test_repeated_supported_mistake_records_occurrences_and_escalates_priority() -> None:
+    headers = create_auth_headers(f"repeated-mistake-{uuid4()}@example.test")
+    student_id = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+    question_ids = ("frac-004", "frac-005")
+    session_ids = []
+    with SessionLocal() as db:
+        for question_id in question_ids:
+            session = AssessmentSession(
+                user_id=student_id,
+                concept_id="adding-unlike-fractions",
+                question_queue=(
+                    '[{"question_id":"%s","depth":0}]' % question_id
+                ),
+                asked_question_ids="[]",
+                status="in_progress",
+            )
+            db.add(session)
+            db.flush()
+            session_ids.append(session.id)
+        db.commit()
+
+    first = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": session_ids[0],
+            "question_id": "frac-004",
+            "response": "1/6",
+        },
+    )
+    second_request = {
+        "assessment_id": session_ids[1],
+        "question_id": "frac-005",
+        "response": "2/9",
+    }
+    second = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json=second_request,
+    )
+
+    assert first.status_code == 200
+    assert first.json()["repeated_mistake"] is None
+    assert second.status_code == 200
+    alert = second.json()["repeated_mistake"]
+    assert alert["category"] == "added_numerators_and_denominators"
+    assert alert["occurrence_count"] == 2
+    assert alert["priority"] == "high"
+    assert alert["entry_id"]
+    assert alert["occurrence_id"]
+
+    duplicate = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json=second_request,
+    )
+    assert duplicate.status_code == 400
+    details = client.get(
+        f"/api/v1/student/bug-bank/{alert['entry_id']}",
+        headers=headers,
+    )
+    assert details.status_code == 200
+    detail_data = details.json()
+    assert detail_data["count"] == 2
+    assert detail_data["priority"] == "high"
+    assert {item["question_id"] for item in detail_data["occurrences"]} == set(
+        question_ids
+    )
+    first_occurrence = next(
+        item
+        for item in detail_data["occurrences"]
+        if item["question_id"] == "frac-004"
+    )
+    assert first_occurrence["expected_answer"] == "3/4"
+    assert first_occurrence["explanation"]
+    assert first_occurrence["assessment_id"] == session_ids[0]
+    assert first_occurrence["attempt_id"]
+    assert {item["priority_at_time"] for item in detail_data["occurrences"]} == {
+        "medium",
+        "high",
+    }
+    assert detail_data["next_review_at"] is not None
+    revision_plan = client.get(
+        "/api/v1/student/revision-plan",
+        headers=headers,
+    )
+    assert revision_plan.status_code == 200
+    assert any(
+        item["entry_id"] == alert["entry_id"]
+        and item["error_tag"] == "added_numerators_and_denominators"
+        for item in revision_plan.json()["entries"]
+    )
+
+    question_map = {question["id"]: question for question in load_questions()}
+    practice = client.post(
+        f"/api/v1/student/bug-bank/{alert['entry_id']}/practice",
+        headers=headers,
+    )
+    assert practice.status_code == 200
+    practice_data = practice.json()
+    assert alert["category"] in set(
+        question_map[practice_data["question"]["id"]]["distractor_tags"].values()
+    )
+    practice_question = practice_data["question"]
+    while True:
+        correct_response = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": practice_data["assessment_id"],
+                "question_id": practice_question["id"],
+                "response": question_map[practice_question["id"]]["answer"],
+            },
+        )
+        assert correct_response.status_code == 200
+        if correct_response.json()["complete"]:
+            break
+        practice_question = correct_response.json()["question"]
+    practice_result = client.get(
+        f"/api/v1/assessments/results/{practice_data['assessment_id']}",
+        headers=headers,
+    )
+    assert practice_result.status_code == 200
+    practice_history = client.get("/api/v1/student/assessments", headers=headers)
+    practice_record = next(
+        item
+        for item in practice_history.json()["assessments"]
+        if item["assessment_id"] == practice_data["assessment_id"]
+    )
+    assert practice_record["bug_bank_entry_id"] == alert["entry_id"]
+
+    after_correct_practice = client.get(
+        f"/api/v1/student/bug-bank/{alert['entry_id']}",
+        headers=headers,
+    ).json()
+    assert after_correct_practice["status"] == "resolved"
+    assert after_correct_practice["next_review_at"] is None
+
+    with SessionLocal() as db:
+        repeated_session = AssessmentSession(
+            user_id=student_id,
+            concept_id="adding-unlike-fractions",
+            question_queue='[{"question_id":"frac-004","depth":0}]',
+            asked_question_ids="[]",
+            status="in_progress",
+        )
+        db.add(repeated_session)
+        db.commit()
+        repeated_session_id = repeated_session.id
+    reopened = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": repeated_session_id,
+            "question_id": "frac-004",
+            "response": "1/6",
+        },
+    )
+    assert reopened.status_code == 200
+    assert reopened.json()["repeated_mistake"]["occurrence_count"] == 3
+    reopened_details = client.get(
+        f"/api/v1/student/bug-bank/{alert['entry_id']}",
+        headers=headers,
+    ).json()
+    assert reopened_details["status"] == "reappeared"
+    assert reopened_details["priority"] == "critical"
+    assert len(reopened_details["occurrences"]) == 3
+
+    other_student = create_auth_headers(f"other-student-{uuid4()}@example.test")
+    assert client.post(
+        f"/api/v1/student/bug-bank/{alert['entry_id']}/practice",
+        headers=other_student,
+    ).status_code == 404
+    assert client.get(
+        f"/api/v1/student/bug-bank/{alert['entry_id']}",
+        headers=other_student,
+    ).status_code == 404
+    with SessionLocal() as db:
+        assert (
+            db.query(BugBankEntry)
+            .filter(BugBankEntry.id == alert["entry_id"])
+            .one()
+            .count
+            == 3
+        )
+        assert (
+            db.query(BugBankOccurrence)
+            .filter(BugBankOccurrence.entry_id == alert["entry_id"])
+            .count()
+            == 3
+        )
+
+
+def test_student_assessment_history_and_revision_preserve_original_result() -> None:
+    headers = create_auth_headers(f"assessment-history-{uuid4()}@example.test")
+    question_map = {question["id"]: question for question in load_questions()}
+    started = client.post(
+        "/api/v1/assessments/start",
+        headers=headers,
+        json={"concept_id": "adding-unlike-fractions"},
+    ).json()
+    original_id = started["assessment_id"]
+    question = started["question"]
+    first_question_id = question["id"]
+    wrong_answer = next(
+        option
+        for option in question["options"]
+        if option.strip().lower()
+        != str(question_map[question["id"]]["answer"]).strip().lower()
+    )
+    while True:
+        response = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": original_id,
+                "question_id": question["id"],
+                "response": (
+                    wrong_answer
+                    if question["id"] == first_question_id
+                    else question_map[question["id"]]["answer"]
+                ),
+                "confidence_before": 4,
+            },
+        )
+        assert response.status_code == 200
+        if response.json()["complete"]:
+            break
+        question = response.json()["question"]
+
+    original_result = client.get(
+        f"/api/v1/assessments/results/{original_id}",
+        headers=headers,
+    )
+    assert original_result.status_code == 200
+    saved_score = original_result.json()["score_percent"]
+    history = client.get("/api/v1/student/assessments", headers=headers)
+    assert history.status_code == 200
+    original_record = history.json()["assessments"][0]
+    assert original_record["assessment_id"] == original_id
+    incorrect_record = next(
+        item for item in original_record["questions"] if not item["correct"]
+    )
+    assert incorrect_record["question_id"] == first_question_id
+    assert incorrect_record["correct_answer"] == question_map[first_question_id]["answer"]
+
+    revision = client.post(
+        f"/api/v1/student/assessments/{original_id}/revise",
+        headers=headers,
+    )
+    assert revision.status_code == 200
+    revision_data = revision.json()
+    assert revision_data["assessment_id"] != original_id
+    assert revision_data["question"]["id"] == first_question_id
+    revision_answer = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": revision_data["assessment_id"],
+            "question_id": first_question_id,
+            "response": question_map[first_question_id]["answer"],
+            "confidence_before": 5,
+        },
+    )
+    assert revision_answer.status_code == 200
+    assert revision_answer.json()["complete"] is True
+    revision_result = client.get(
+        f"/api/v1/assessments/results/{revision_data['assessment_id']}",
+        headers=headers,
+    )
+    assert revision_result.status_code == 200
+    assert revision_result.json()["score_percent"] == 100
+
+    history_after_revision = client.get(
+        "/api/v1/student/assessments",
+        headers=headers,
+    )
+    assert history_after_revision.status_code == 200
+    records = history_after_revision.json()["assessments"]
+    original_after_revision = next(
+        item for item in records if item["assessment_id"] == original_id
+    )
+    revision_record = next(
+        item for item in records
+        if item["assessment_id"] == revision_data["assessment_id"]
+    )
+    assert original_after_revision["score_percent"] == saved_score
+    assert revision_record["revision_of_id"] == original_id
+
+    other_student = create_auth_headers(f"other-history-{uuid4()}@example.test")
+    other_history = client.get(
+        "/api/v1/student/assessments",
+        headers=other_student,
+    )
+    assert other_history.status_code == 200
+    assert original_id not in {
+        item["assessment_id"] for item in other_history.json()["assessments"]
+    }
+    assert client.post(
+        f"/api/v1/student/assessments/{original_id}/revise",
+        headers=other_student,
+    ).status_code == 404
+
+
+def test_student_reflection_is_saved_to_the_correct_attempt() -> None:
+    headers = create_auth_headers(f"assessment-reflection-{uuid4()}@example.test")
+    question_map = {question["id"]: question for question in load_questions()}
+    started = client.post(
+        "/api/v1/assessments/start",
+        headers=headers,
+        json={"concept_id": "adding-unlike-fractions"},
+    ).json()
+    session_id = started["assessment_id"]
+    question = started["question"]
+    wrong_answer = next(
+        option
+        for option in question["options"]
+        if option.strip().lower()
+        != str(question_map[question["id"]]["answer"]).strip().lower()
+    )
+    answered = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": session_id,
+            "question_id": question["id"],
+            "response": wrong_answer,
+            "working_text": "1/2 + 1/3 = 2/5",
+        },
+    )
+    assert answered.status_code == 200
+    assert answered.json()["attempt_id"]
+    reflected = client.post(
+        "/api/v1/assessments/reflection",
+        headers=headers,
+        json={
+            "assessment_id": session_id,
+            "question_id": question["id"],
+            "reflection_category": "stuck_midway",
+            "partial_attempt": True,
+            "reflection_note": "I could not find a common denominator.",
+        },
+    )
+    assert reflected.status_code == 200
+    assert reflected.json() == {"status": "saved"}
+
+    next_question = answered.json()["question"]
+    while next_question is not None:
+        continuation = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": session_id,
+                "question_id": next_question["id"],
+                "response": question_map[next_question["id"]]["answer"],
+            },
+        )
+        assert continuation.status_code == 200
+        next_question = continuation.json()["question"]
+    result = client.get(
+        f"/api/v1/assessments/results/{session_id}",
+        headers=headers,
+    )
+    assert result.status_code == 200
+    history = client.get("/api/v1/student/assessments", headers=headers)
+    recorded_question = next(
+        item
+        for item in history.json()["assessments"][0]["questions"]
+        if item["question_id"] == question["id"]
+    )
+    assert recorded_question["reflection_category"] == "stuck_midway"
+    assert recorded_question["partial_attempt"] is True
+    assert recorded_question["reflection_note"] == "I could not find a common denominator."
+    assert recorded_question["working_text"] == "1/2 + 1/3 = 2/5"
+
+
 def test_question_chain_has_code_checked_tagged_items() -> None:
     questions = load_questions()
     assert 30 <= len(questions) <= 50
@@ -1085,6 +1756,141 @@ def test_ocr_scan_returns_per_line_transcription_and_bbox(monkeypatch) -> None:
     assert line["bbox"]["height"] > 0
 
 
+def test_assessment_working_upload_is_corrected_retained_and_private(monkeypatch) -> None:
+    headers = create_auth_headers(f"working-upload-{uuid4()}@example.test")
+    image = np.full((300, 800, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "x+1", (150, 150), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
+    encoded, buffer = cv2.imencode(".png", image)
+    assert encoded
+
+    class FakeOCRProvider:
+        def recognize_line(self, line_image: np.ndarray) -> tuple[str, float]:
+            assert line_image.size > 0
+            return "x+1", 0.91
+
+    monkeypatch.setattr(main_module, "get_ocr_provider", lambda: FakeOCRProvider())
+    started = client.post(
+        "/api/v1/assessments/start",
+        headers=headers,
+        json={"concept_id": "adding-unlike-fractions"},
+    )
+    assert started.status_code == 200
+    assessment_id = started.json()["assessment_id"]
+    question = started.json()["question"]
+    upload_url = f"/api/v1/assessments/{assessment_id}/working-uploads"
+
+    rejected_consent = client.post(
+        upload_url,
+        headers=headers,
+        data={"question_id": question["id"], "retention_confirmed": "false"},
+        files={"file": ("solution.png", buffer.tobytes(), "image/png")},
+    )
+    assert rejected_consent.status_code == 422
+
+    uploaded = client.post(
+        upload_url,
+        headers=headers,
+        data={"question_id": question["id"], "retention_confirmed": "true"},
+        files={"file": ("solution.png", buffer.tobytes(), "image/png")},
+    )
+    assert uploaded.status_code == 200
+    upload_data = uploaded.json()
+    assert upload_data["confirmed"] is False
+    assert upload_data["lines"][0]["latex"] == "x+1"
+
+    unconfirmed_submission = client.post(
+        "/api/v1/assessments/answer",
+        headers=headers,
+        json={
+            "assessment_id": assessment_id,
+            "question_id": question["id"],
+            "response": load_questions()[0]["answer"],
+            "working_upload_ids": [upload_data["id"]],
+        },
+    )
+    assert unconfirmed_submission.status_code == 409
+
+    corrected_lines = upload_data["lines"]
+    corrected_lines[0]["latex"] = "x+2"
+    confirmed = client.put(
+        f"{upload_url}/{upload_data['id']}/confirm",
+        headers=headers,
+        json={"lines": corrected_lines},
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["confirmed"] is True
+    assert confirmed.json()["lines"][0]["confirmed"] is True
+
+    expected_answers = {item["id"]: item["answer"] for item in load_questions()}
+    current_question = question
+    first_answer = True
+    while True:
+        answer = client.post(
+            "/api/v1/assessments/answer",
+            headers=headers,
+            json={
+                "assessment_id": assessment_id,
+                "question_id": current_question["id"],
+                "response": expected_answers[current_question["id"]],
+                "working_upload_ids": [upload_data["id"]] if first_answer else [],
+            },
+        )
+        assert answer.status_code == 200
+        data = answer.json()
+        if data["complete"]:
+            break
+        current_question = data["question"]
+        first_answer = False
+
+    result = client.get(
+        f"/api/v1/assessments/results/{assessment_id}",
+        headers=headers,
+    )
+    assert result.status_code == 200
+
+    with SessionLocal() as db:
+        saved_upload = (
+            db.query(AssessmentWorkingUpload)
+            .filter(AssessmentWorkingUpload.id == upload_data["id"])
+            .one()
+        )
+        saved_attempt = (
+            db.query(AssessmentAttempt)
+            .filter(AssessmentAttempt.id == saved_upload.attempt_id)
+            .one()
+        )
+        assert saved_upload.file_data == buffer.tobytes()
+        assert saved_upload.confirmed_lines is not None
+        assert saved_attempt.working_text is not None
+        assert "x+2" in saved_attempt.working_text
+
+    history = client.get("/api/v1/student/assessments", headers=headers)
+    assessment = next(
+        item
+        for item in history.json()["assessments"]
+        if item["assessment_id"] == assessment_id
+    )
+    question_detail = next(
+        item for item in assessment["questions"] if item["question_id"] == question["id"]
+    )
+    assert question_detail["working_uploads"][0]["confirmed_transcription"] == "x+2"
+    original = client.get(
+        f"/api/v1/student/assessments/{assessment_id}/working-uploads/"
+        f"{upload_data['id']}/file",
+        headers=headers,
+    )
+    assert original.status_code == 200
+    assert original.content == buffer.tobytes()
+
+    other_student_headers = create_auth_headers(f"other-working-upload-{uuid4()}@example.test")
+    private_file = client.get(
+        f"/api/v1/student/assessments/{assessment_id}/working-uploads/"
+        f"{upload_data['id']}/file",
+        headers=other_student_headers,
+    )
+    assert private_file.status_code == 404
+
+
 def test_ocr_scan_accepts_pdf_and_reports_page_number(monkeypatch) -> None:
     headers = create_auth_headers("ocr-pdf@example.test")
     document = fitz.open()
@@ -1200,7 +2006,7 @@ def test_ocr_scan_batch_rejects_pdf_mixed_with_images() -> None:
     assert "PDF by itself" in response.json()["detail"]
 
 
-def test_ocr_scan_reports_unavailable_unimernet_service(monkeypatch) -> None:
+def test_ocr_scan_reports_unavailable_unimumer_service(monkeypatch) -> None:
     headers = create_auth_headers("ocr-service-unavailable@example.test")
     image = np.full((300, 800, 3), 255, dtype=np.uint8)
     cv2.putText(image, "x+1", (150, 150), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
@@ -1211,7 +2017,7 @@ def test_ocr_scan_reports_unavailable_unimernet_service(monkeypatch) -> None:
         def recognize_line(self, line_image: np.ndarray) -> tuple[str, None]:
             raise httpx.ConnectError(
                 "connection refused",
-                request=httpx.Request("POST", "http://127.0.0.1:8001/recognize"),
+                request=httpx.Request("POST", "http://127.0.0.1:8002/recognize"),
             )
 
     monkeypatch.setattr(
@@ -1292,6 +2098,38 @@ def test_step_verification_is_conservative_and_reports_first_invalid() -> None:
         "unverifiable",
         "unverifiable",
         "unverifiable",
+    ]
+
+
+def test_confirmed_ocr_line_can_be_verified_after_manual_review() -> None:
+    headers = create_auth_headers(f"ocr-confirmed-low-confidence-{uuid4()}@example.test")
+    response = client.post(
+        "/api/v1/steps/verify",
+        headers=headers,
+        json={
+            "lines": [
+                {
+                    "line_id": "line-1",
+                    "latex": "x+1",
+                    "confidence": 0.9,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 0, "width": 10, "height": 10},
+                },
+                {
+                    "line_id": "line-2",
+                    "latex": "x+1",
+                    "confidence": 0.2,
+                    "confirmed": True,
+                    "bbox": {"x": 0, "y": 10, "width": 10, "height": 10},
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert [line["status"] for line in response.json()["lines"]] == [
+        "unverifiable",
+        "valid",
     ]
 
 

@@ -31,8 +31,7 @@ The initial foundation includes:
   ranking and cached unverified results.
 - Added authenticated per-line OCR transcription with editable LaTeX, KaTeX
   previews, bounding boxes, and conservative symbolic step verification.
-  UniMERNet is the only OCR engine; it runs in an isolated Python 3.10 CPU
-  service using the supplied checkpoint.
+  Uni-MuMER 3B is the only OCR engine and runs in a separate local service.
 - Added Socratic hint levels, SymPy-checked topic examples, confidence capture,
   and a persisted student Bug Bank.
 - Added routed learning and teacher workspaces, topic-level class summaries,
@@ -52,11 +51,13 @@ class progress/intervention workflows and demo dashboards are implemented.
 Real teacher-labeled ML evidence and human-reviewed curriculum coverage remain
 pending. The curriculum profiles and question bank are prototype examples, not
 claims of official syllabus coverage.
-UniMERNet scored 21/100 normalized exact matches on a small balanced
-CROHME/MathWriting sample (CER 0.4802); this is not representative benchmark
-evidence. OCR transcriptions still require learner confirmation. Question
-answer keys have programmatic checks, but the question bank is explicitly
-marked pending educator review.
+Uni-MuMER 3B was evaluated on a fixed 100-image CROHME/MathWriting test sample.
+It scored 0/100 exact LaTeX-string matches (CER 0.7882), or 33/100 exact
+matches (CER 0.2016) after removing whitespace and one outer `$` pair. This
+small public-data result is not representative accuracy evidence. OCR
+transcriptions still require learner confirmation. Question answer keys have
+programmatic checks, but the question bank is explicitly marked pending
+educator review.
 
 Dataset integration is reproducible through `ml/dataset_ingestion.py`.
 Local GSM8K, CROHME23, MathWriting and DrawEduMath manifests are indexed for
@@ -96,23 +97,25 @@ the current tiny synthetic demo, run training in Google Colab rather than on a
 low-power device. The API returns `insufficient evidence` until the model is
 available at `ml/artifacts/setfit_misconception_classifier`.
 
-### UniMERNet OCR service
+### Uni-MuMER 3B OCR service
 
-The OCR service uses Python 3.10 because UniMERNet's tested dependencies do
-not fit the backend's Python 3.13 environment. Set `UNIMERNET_MODEL_PATH` in
-the root `.env` to the supplied checkpoint folder (the folder containing
-`pytorch_model.pth`). Install Python 3.10 x64 and the Windows Python Launcher,
-then start the CPU service from the workspace root:
+The OCR service downloads the public Uni-MuMER 3B checkpoint on first start.
+Use a CUDA GPU with at least 12 GiB of VRAM (tested on a Colab T4). The
+checkpoint is about 8.1 GB. Start the service from the workspace root:
 
 ```powershell
-py -3.10 -m venv .venv-unimernet
-.\.venv-unimernet\Scripts\python -m pip install -r backend\requirements-unimernet.txt
-.\.venv-unimernet\Scripts\python -m uvicorn backend.unimernet_service.app:app --host 127.0.0.1 --port 8001
+py -3.12 -m venv .venv-unimumer
+.\.venv-unimumer\Scripts\Activate.ps1
+python -m pip install -r backend\requirements-unimumer.txt
+$env:UNIMUMER_MODEL_ID="phxember/Uni-MuMER-Qwen2.5-VL-3B"
+python -m uvicorn backend.unimumer_service.app:app --host 127.0.0.1 --port 8002
 ```
 
-Keep the service bound to localhost. The backend calls it at
-`UNIMERNET_OCR_URL` (default `http://127.0.0.1:8001/recognize`); image data is
-processed in memory. Start it in a separate terminal before using OCR.
+Keep the service bound to localhost. The backend calls
+`UNIMUMER_OCR_URL` (default `http://127.0.0.1:8002/recognize`); image data is
+processed in memory. Start the service in a separate terminal before using
+OCR. See the [Colab OCR benchmark](ml/colab_unimumer_ocr_benchmark.ipynb) for
+the reproducible held-out evaluation.
 
 Run backend tests from the workspace root:
 
@@ -148,9 +151,9 @@ platform's secret manager. Do not copy a development secret into production.
 - Frontend tests: **3 passed, 0 failed**.
 - SymPy conformance benchmark: **16/16 statuses matched** in a 16-case curated
   set; this is not real-student or OCR-transcribed performance.
-- UniMERNet formula sample: **21/100 normalized exact matches**, CER **0.4802**
-  on a small bounded sample.
-- The supplied PDF/Tesseract page baseline is not a fine-tuned OCR result.
+- Uni-MuMER 3B formula sample: **33/100 formatting-insensitive exact matches**,
+  CER **0.2016** on a small bounded sample; strict LaTeX-string exact match was
+  0/100 (CER 0.7882).
 
 ## Remaining work
 
@@ -170,7 +173,6 @@ platform's secret manager. Do not copy a development secret into production.
 
 - Fine-tune or benchmark OCR using a GPU runtime after line crops and reference
   LaTeX/text have been manually verified.
-- Complete identical-sample UniMERNet versus Pix2Text benchmarking.
 - Measure line-level exact match and character error rate on genuine
   handwritten solutions.
 - Finish the PDF weak-supervision workflow only as an experimental baseline;

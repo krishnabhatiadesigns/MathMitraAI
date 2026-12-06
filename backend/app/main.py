@@ -5,9 +5,11 @@ import re
 import secrets
 import sys
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 import joblib
@@ -15,11 +17,21 @@ import httpx
 import sympy as sp
 from groq import APIError
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
+from starlette.datastructures import Headers
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -40,7 +52,9 @@ from .models import (
     AssessmentAttempt,
     AssessmentHistory,
     AssessmentSession,
+    AssessmentWorkingUpload,
     BugBankEntry,
+    BugBankOccurrence,
     ClassRoom,
     MasteryRecord,
     MisconceptionPrediction,
@@ -71,6 +85,9 @@ from ml.misconception_text import build_setfit_text
 CURRICULUM_PROFILES_PATH = WORKSPACE_ROOT / "curriculum" / "profiles.json"
 CONCEPTS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "fractions.json"
 QUESTIONS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "questions.json"
+SUPPORTED_NCERT_CLASSES = (6, 7, 8)
+MASTERY_MIN_ASSESSMENTS = 3
+MASTERY_SCORE_THRESHOLD = 85
 _setfit_model_setting = os.getenv("MATHMITRA_SETFIT_MODEL_PATH", "").strip()
 if _setfit_model_setting:
     _configured_setfit_path = Path(_setfit_model_setting).expanduser()
@@ -105,6 +122,30 @@ class CurriculumProfilesResponse(BaseModel):
     profiles: list[CurriculumProfile]
 
 
+class CurriculumClassOption(BaseModel):
+    grade: int
+    label: str
+    curriculum_profile_id: str
+    chapter_data_status: Literal["pending_academic_review", "reviewed"]
+
+
+class CurriculumClassesResponse(BaseModel):
+    classes: list[CurriculumClassOption]
+
+
+class CurriculumChapter(BaseModel):
+    id: str
+    name: str
+    order: int
+
+
+class CurriculumChapterListResponse(BaseModel):
+    grade: int
+    chapters: list[CurriculumChapter]
+    content_review: Literal["pending_academic_review", "reviewed"]
+    notice: str
+
+
 class Concept(BaseModel):
     id: str
     name: str
@@ -123,6 +164,14 @@ class AssessmentStartRequest(BaseModel):
     concept_id: str
 
 
+class SubtopicTestStartRequest(BaseModel):
+    concept_id: str
+
+
+class ChapterTestStartRequest(BaseModel):
+    chapter_id: str = "prototype-fractions"
+
+
 class AssessmentQuestion(BaseModel):
     id: str
     concept_id: str
@@ -132,28 +181,85 @@ class AssessmentQuestion(BaseModel):
     visual: str | None = None
 
 
+class LessonSection(BaseModel):
+    heading: str
+    text: str
+
+
+class WorkedExample(BaseModel):
+    prompt: str
+    steps: list[str]
+    answer: str
+    explanation: str
+
+
+class ConceptLesson(BaseModel):
+    concept_id: str
+    concept_name: str
+    description: str
+    learning_status: Literal["not_started", "learning"]
+    sections: list[LessonSection]
+    worked_examples: list[WorkedExample]
+    guided_practice: list[AssessmentQuestion]
+    visualization: Literal["fraction-bar", "fraction-number-line", "common-denominator"] | None
+
+
 class AssessmentStartResponse(BaseModel):
     assessment_id: str
     owner_token: str | None = None
     question: AssessmentQuestion
     remaining: int
+    test_type: Literal["adaptive", "subtopic_test", "chapter_test"] = "adaptive"
+    test_name: str | None = None
 
 
 class AssessmentAnswerRequest(BaseModel):
     assessment_id: str
     question_id: str
     response: str
+    working_text: str | None = Field(default=None, max_length=4000)
+    working_upload_ids: list[str] = Field(default_factory=list, max_length=4)
     time_taken_ms: int = 0
     confidence_before: int = Field(default=3, ge=1, le=5)
 
 
+class AssessmentReflectionRequest(BaseModel):
+    assessment_id: str
+    question_id: str
+    reflection_category: Literal[
+        "calculation_mistake",
+        "concept_not_understood",
+        "stuck_midway",
+        "answer_not_option",
+        "wrong_formula",
+        "simplification_mistake",
+        "guessed",
+        "other",
+        "not_sure",
+    ]
+    partial_attempt: bool
+    reflection_note: str | None = Field(default=None, max_length=1000)
+
+
+class RepeatedMistakeAlert(BaseModel):
+    occurrence_id: str
+    entry_id: str
+    concept_id: str
+    category: str
+    occurrence_count: int
+    priority: Literal["medium", "high", "critical"]
+    previous_occurrence_at: datetime
+
+
 class AssessmentAnswerResponse(BaseModel):
+    attempt_id: str
     correct: bool
     explanation: str
     question: AssessmentQuestion | None
     remaining: int
     complete: bool
     confidence_pattern: str
+    repeated_mistake: RepeatedMistakeAlert | None = None
 
 
 class AssessmentResult(BaseModel):
@@ -164,6 +270,55 @@ class AssessmentResult(BaseModel):
     score_percent: int
     mastery_band: Literal["needs_foundation", "developing", "secure"]
     prerequisites_to_review: list[Concept]
+    subtopic_performance: dict[str, int] = Field(default_factory=dict)
+    difficulty_performance: dict[str, int] = Field(default_factory=dict)
+    confidence_distribution: dict[str, int] = Field(default_factory=dict)
+
+
+class AssessmentWorkingUploadSummary(BaseModel):
+    id: str
+    filename: str
+    content_type: str
+    confirmed_transcription: str | None
+    created_at: datetime
+
+
+class StudentAssessmentQuestionDetail(BaseModel):
+    question_id: str
+    prompt: str
+    submitted_answer: str
+    working_text: str | None
+    working_uploads: list[AssessmentWorkingUploadSummary] = Field(default_factory=list)
+    correct_answer: str
+    explanation: str
+    correct: bool
+    confidence: int | None
+    error_category: str | None
+    reflection_category: str | None
+    partial_attempt: bool | None
+    reflection_note: str | None
+    difficulty: str
+    is_prerequisite: bool
+
+
+class StudentAssessmentHistoryItem(BaseModel):
+    assessment_id: str
+    concept_id: str
+    concept_name: str
+    test_type: Literal["adaptive", "subtopic_test", "chapter_test", "revision", "bug_bank_practice"] = "adaptive"
+    test_name: str | None = None
+    attempted_at: datetime
+    correct: int
+    total: int
+    score_percent: int
+    mastery_band: str
+    revision_of_id: str | None
+    bug_bank_entry_id: str | None
+    questions: list[StudentAssessmentQuestionDetail]
+
+
+class StudentAssessmentHistoryResponse(BaseModel):
+    assessments: list[StudentAssessmentHistoryItem]
 
 
 class RegisterRequest(BaseModel):
@@ -173,6 +328,14 @@ class RegisterRequest(BaseModel):
     role: Literal["student", "teacher"] = "student"
     curriculum_profile_id: str = "in-ncert-cbse"
     educational_level: str = "middle"
+
+
+class StudentClassSelectionRequest(BaseModel):
+    grade: int = Field(ge=6, le=8)
+
+
+class StudentLearningPositionRequest(BaseModel):
+    concept_id: str = Field(min_length=1, max_length=100)
 
 
 class LoginRequest(BaseModel):
@@ -187,6 +350,8 @@ class AuthUser(BaseModel):
     role: Literal["student", "teacher"]
     curriculum_profile_id: str
     educational_level: str
+    selected_class: int | None = None
+    current_concept_id: str | None = None
 
 
 class AuthResponse(BaseModel):
@@ -195,12 +360,22 @@ class AuthResponse(BaseModel):
     user: AuthUser
 
 
+class TopicMasterySummary(BaseModel):
+    concept_id: str
+    concept_name: str
+    assessment_count: int
+    average_score: int
+    status: Literal["in_progress", "mastered"]
+    last_assessed: datetime
+
+
 class StudentDashboard(BaseModel):
     user: AuthUser
     assessments_completed: int
     average_score: int
     recent_assessments: list[AssessmentResult]
     weak_concepts: list[str]
+    topic_mastery: list[TopicMasterySummary] = Field(default_factory=list)
 
 
 class MisconceptionPredictionRequest(BaseModel):
@@ -261,14 +436,39 @@ class TutorResponse(BaseModel):
 
 
 class BugBankItem(BaseModel):
+    id: str
     concept_id: str
     concept_name: str
     error_tag: str
     first_seen: datetime
     last_seen: datetime
+    next_review_at: datetime | None = None
     count: int
     status: Literal["persisting", "improving", "resolved", "reappeared"]
+    priority: Literal["low", "medium", "high", "critical"]
     confidence_pattern: str | None = None
+
+
+class BugBankOccurrenceItem(BaseModel):
+    attempt_id: str
+    assessment_id: str
+    source: str
+    concept_id: str
+    question_id: str
+    question_prompt: str
+    response: str
+    expected_answer: str
+    explanation: str
+    working_text: str | None
+    reflection_category: str | None
+    reflection_note: str | None
+    error_category: str
+    priority_at_time: str
+    created_at: datetime
+
+
+class BugBankEntryDetails(BugBankItem):
+    occurrences: list[BugBankOccurrenceItem]
 
 
 class BugBankResponse(BaseModel):
@@ -381,7 +581,7 @@ class RemedialWorksheetResponse(BaseModel):
 
 class OCRLineResponse(BaseModel):
     line_id: str
-    latex: str
+    latex: str = Field(max_length=1000)
     confidence: float | None
     bbox: dict[str, int]
     confirmed: bool = False
@@ -391,6 +591,20 @@ class OCRScanResponse(BaseModel):
     lines: list[OCRLineResponse]
     provider: str
     notice: str
+
+
+class AssessmentWorkingUploadResponse(BaseModel):
+    id: str
+    assessment_id: str
+    question_id: str
+    filename: str
+    content_type: str
+    lines: list[OCRLineResponse]
+    confirmed: bool
+
+
+class AssessmentWorkingUploadConfirmRequest(BaseModel):
+    lines: list[OCRLineResponse] = Field(min_length=1, max_length=40)
 
 
 class StepVerifyRequest(BaseModel):
@@ -462,10 +676,12 @@ class ConceptGraphResponse(BaseModel):
 
 class RevisionExercise(BaseModel):
     id: str
+    entry_id: str
     concept_id: str
     prompt: str
     difficulty: str
     error_tag: str
+    next_review_at: datetime | None = None
 
 
 class RevisionPlanResponse(BaseModel):
@@ -486,6 +702,19 @@ async def lifespan(_app: FastAPI):
 
 def initialize_database() -> None:
     Base.metadata.create_all(bind=engine)
+    user_columns = {
+        column["name"] for column in inspect(engine).get_columns("users")
+    }
+    for column_name, column_type in (
+        ("selected_class", "INTEGER"),
+        ("current_concept_id", "VARCHAR(100)"),
+    ):
+        if column_name not in user_columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(f"ALTER TABLE users ADD COLUMN {column_name} {column_type}")
+                )
+
     prediction_columns = {
         column["name"]
         for column in inspect(engine).get_columns("misconception_predictions")
@@ -497,6 +726,64 @@ def initialize_database() -> None:
                     "ALTER TABLE misconception_predictions "
                     "ADD COLUMN model_status VARCHAR(40)"
                 )
+            )
+
+    assessment_columns = {
+        column["name"] for column in inspect(engine).get_columns("assessment_sessions")
+    }
+    for column_name, column_type in (
+        ("test_type", "VARCHAR(30)"),
+        ("test_name", "VARCHAR(255)"),
+        ("chapter_id", "VARCHAR(100)"),
+        ("subtopic_id", "VARCHAR(100)"),
+    ):
+        if column_name not in assessment_columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE assessment_sessions "
+                        f"ADD COLUMN {column_name} {column_type}"
+                    )
+                )
+    if "revision_of_id" not in assessment_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE assessment_sessions ADD COLUMN revision_of_id VARCHAR(36)")
+            )
+    if "bug_bank_entry_id" not in assessment_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE assessment_sessions ADD COLUMN bug_bank_entry_id VARCHAR(36)")
+            )
+
+    attempt_columns = {
+        column["name"] for column in inspect(engine).get_columns("assessment_attempts")
+    }
+    for column_name, column_type in (
+        ("working_text", "TEXT"),
+        ("question_prompt", "TEXT"),
+        ("expected_answer", "TEXT"),
+        ("answer_explanation", "TEXT"),
+        ("reflection_category", "VARCHAR(60)"),
+        ("partial_attempt", "BOOLEAN"),
+        ("reflection_note", "TEXT"),
+    ):
+        if column_name not in attempt_columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE assessment_attempts "
+                        f"ADD COLUMN {column_name} {column_type}"
+                    )
+                )
+
+    bug_bank_columns = {
+        column["name"] for column in inspect(engine).get_columns("bug_bank_entries")
+    }
+    if "next_review_at" not in bug_bank_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE bug_bank_entries ADD COLUMN next_review_at DATETIME")
             )
 
 
@@ -589,6 +876,8 @@ def auth_user_schema(user: User) -> AuthUser:
         role=user.role,
         curriculum_profile_id=user.curriculum_profile_id,
         educational_level=user.educational_level,
+        selected_class=user.selected_class,
+        current_concept_id=user.current_concept_id,
     )
 
 
@@ -637,6 +926,40 @@ def login(request: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
 
 @app.get("/api/v1/auth/me", response_model=AuthUser)
 def auth_me(current_user: User = Depends(get_current_user)) -> AuthUser:
+    return auth_user_schema(current_user)
+
+
+@app.put("/api/v1/student/class", response_model=AuthUser)
+def select_student_class(
+    request: StudentClassSelectionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AuthUser:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    if request.grade not in SUPPORTED_NCERT_CLASSES:
+        raise HTTPException(status_code=422, detail="Choose a supported class.")
+
+    current_user.selected_class = request.grade
+    db.commit()
+    db.refresh(current_user)
+    return auth_user_schema(current_user)
+
+
+@app.put("/api/v1/student/learning-position", response_model=AuthUser)
+def save_student_learning_position(
+    request: StudentLearningPositionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AuthUser:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    if request.concept_id not in {concept["id"] for concept in load_concepts()}:
+        raise HTTPException(status_code=404, detail="Learning concept not found.")
+
+    current_user.current_concept_id = request.concept_id
+    db.commit()
+    db.refresh(current_user)
     return auth_user_schema(current_user)
 
 
@@ -727,15 +1050,26 @@ def confidence_pattern(correct: bool, confidence: int) -> str:
     return "moderate_right" if correct else "moderate_wrong"
 
 
+def bug_bank_priority(occurrence_count: int) -> Literal["medium", "high", "critical"]:
+    if occurrence_count >= 3:
+        return "critical"
+    if occurrence_count >= 2:
+        return "high"
+    return "medium"
+
+
 def update_bug_bank(
     db: Session,
     student_id: str | None,
+    session_id: str,
+    attempt_id: str,
     question: dict,
     response: str,
     correct: bool,
     confidence: int,
-) -> str:
+) -> tuple[str, RepeatedMistakeAlert | None]:
     tag = question.get("distractor_tags", {}).get(response.strip().lower())
+    repeated_mistake = None
     if not correct and student_id:
         tag = tag or "unclassified_error"
         entry = (
@@ -748,24 +1082,57 @@ def update_bug_bank(
             .first()
         )
         now = datetime.now(timezone.utc)
+        previous_count = entry.count if entry is not None else 0
+        previous_occurrence_at = entry.last_seen if entry is not None else None
         if entry is None:
-            db.add(
-                BugBankEntry(
-                    student_id=student_id,
-                    concept_id=question["concept_id"],
-                    error_tag=tag,
-                    first_seen=now,
-                    last_seen=now,
-                    count=1,
-                    status="persisting",
-                    correct_streak=0,
-                )
+            entry = BugBankEntry(
+                student_id=student_id,
+                concept_id=question["concept_id"],
+                error_tag=tag,
+                first_seen=now,
+                last_seen=now,
+                next_review_at=now + timedelta(days=1),
+                count=1,
+                status="persisting",
+                correct_streak=0,
             )
+            db.add(entry)
+            db.flush()
         else:
             entry.last_seen = now
             entry.count += 1
+            entry.next_review_at = now
             entry.status = "reappeared" if entry.status == "resolved" else "persisting"
             entry.correct_streak = 0
+        priority = bug_bank_priority(entry.count)
+        occurrence = BugBankOccurrence(
+            entry_id=entry.id,
+            attempt_id=attempt_id,
+            student_id=student_id,
+            source="adaptive_assessment",
+            concept_id=question["concept_id"],
+            question_id=question["id"],
+            question_prompt=question["prompt"],
+            response=response.strip(),
+            error_category=tag,
+            priority_at_time=priority,
+        )
+        db.add(occurrence)
+        db.flush()
+        if (
+            previous_count > 0
+            and tag != "unclassified_error"
+            and previous_occurrence_at is not None
+        ):
+            repeated_mistake = RepeatedMistakeAlert(
+                occurrence_id=occurrence.id,
+                entry_id=entry.id,
+                concept_id=entry.concept_id,
+                category=entry.error_tag,
+                occurrence_count=entry.count,
+                priority=priority,
+                previous_occurrence_at=previous_occurrence_at,
+            )
     elif student_id:
         entries = (
             db.query(BugBankEntry)
@@ -776,11 +1143,17 @@ def update_bug_bank(
             )
             .all()
         )
+        matching_error_tags = set(question.get("distractor_tags", {}).values())
         for entry in entries:
-            entry.last_seen = datetime.now(timezone.utc)
+            if entry.error_tag not in matching_error_tags:
+                continue
+            now = datetime.now(timezone.utc)
             entry.correct_streak += 1
             entry.status = "resolved" if entry.correct_streak >= 2 else "improving"
-    return confidence_pattern(correct, confidence)
+            entry.next_review_at = (
+                None if entry.status == "resolved" else now + timedelta(days=3)
+            )
+    return confidence_pattern(correct, confidence), repeated_mistake
 
 
 @app.post("/api/v1/tutor/explain", response_model=TutorResponse)
@@ -1544,6 +1917,42 @@ def curriculum_profiles() -> CurriculumProfilesResponse:
         ) from exc
 
 
+@app.get(
+    "/api/v1/curriculum/classes",
+    response_model=CurriculumClassesResponse,
+)
+def curriculum_classes() -> CurriculumClassesResponse:
+    return CurriculumClassesResponse(
+        classes=[
+            CurriculumClassOption(
+                grade=grade,
+                label=f"Class {grade}",
+                curriculum_profile_id="in-ncert-cbse",
+                chapter_data_status="pending_academic_review",
+            )
+            for grade in SUPPORTED_NCERT_CLASSES
+        ]
+    )
+
+
+@app.get(
+    "/api/v1/curriculum/classes/{grade}/chapters",
+    response_model=CurriculumChapterListResponse,
+)
+def curriculum_chapters(grade: int) -> CurriculumChapterListResponse:
+    if grade not in SUPPORTED_NCERT_CLASSES:
+        raise HTTPException(status_code=404, detail="Curriculum class not found.")
+    return CurriculumChapterListResponse(
+        grade=grade,
+        chapters=[],
+        content_review="pending_academic_review",
+        notice=(
+            "The repository does not yet contain a verified NCERT chapter map for "
+            "this class. Chapter names and ordering are withheld until reviewed."
+        ),
+    )
+
+
 def load_concepts() -> list[dict]:
     concepts: list[dict] = []
     concept_directory = WORKSPACE_ROOT / "curriculum" / "concepts"
@@ -1664,6 +2073,83 @@ def verify_question_answer(question: dict) -> bool:
             int(shaded.group(2)), int(shaded.group(1))
         )
 
+    coloured = re.search(
+        r"divided into (\d+) equal parts.*?(\d+) parts? (?:are\s+)?coloured",
+        prompt,
+        re.IGNORECASE,
+    )
+    if coloured:
+        try:
+            return sp.Rational(answer) == sp.Rational(
+                int(coloured.group(2)), int(coloured.group(1))
+            )
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    statement = re.search(
+        r"Which statement correctly describes the fraction (\d+)/(\d+)?",
+        prompt,
+        re.IGNORECASE,
+    )
+    if statement:
+        return answer == (
+            f"{int(statement.group(1))} parts out of "
+            f"{int(statement.group(2))} equal parts"
+        )
+
+    shaded = re.search(
+        r"(\d+)\s+(?:equal\s+)?sections.*?(\d+)\s+sections?\s+(?:are\s+)?(?:shaded|coloured)",
+        prompt,
+        re.IGNORECASE,
+    )
+    if shaded:
+        return sp.Rational(answer) == sp.Rational(
+            int(shaded.group(2)), int(shaded.group(1))
+        )
+
+    shaded = re.search(
+        r"(\d+)\s+equal\s+(?:triangles|parts).*?(\d+)\s+(?:triangles|parts)\s+(?:are\s+)?shaded",
+        prompt,
+        re.IGNORECASE,
+    )
+    if shaded:
+        return sp.Rational(answer) == sp.Rational(
+            int(shaded.group(2)), int(shaded.group(1))
+        )
+
+    hours = re.search(r"What fraction of a day is (\d+) hours?", prompt, re.IGNORECASE)
+    if hours:
+        try:
+            return sp.Rational(answer) == sp.Rational(int(hours.group(1)), 24)
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    pizza = re.search(
+        r"A (\d+)-piece pizza.*?(\d+) pieces? remaining",
+        prompt,
+        re.IGNORECASE,
+    )
+    if pizza:
+        try:
+            return sp.Rational(answer) == sp.Rational(
+                int(pizza.group(2)), int(pizza.group(1))
+            )
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
+    apples = re.search(
+        r"What fraction of (\d+) apples is (\d+) apples?",
+        prompt,
+        re.IGNORECASE,
+    )
+    if apples:
+        try:
+            return sp.Rational(answer) == sp.Rational(
+                int(apples.group(2)), int(apples.group(1))
+            )
+        except (ValueError, ZeroDivisionError, TypeError):
+            return False
+
     visual = question.get("visual")
     if visual:
         shaded_count = str(visual).count("●")
@@ -1775,12 +2261,12 @@ async def scan_uploaded_solution(
         except httpx.ConnectError as exc:
             raise HTTPException(
                 status_code=503,
-                detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+                detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(
                 status_code=502,
-                detail="The UniMERNet OCR service could not process this PDF.",
+                detail="The Uni-MuMER 3B OCR service could not process this PDF.",
             ) from exc
         return OCRScanResponse(
             lines=lines,
@@ -1824,12 +2310,12 @@ async def scan_uploaded_solution(
     except httpx.ConnectError as exc:
         raise HTTPException(
             status_code=503,
-            detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+            detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
         ) from exc
     except (httpx.HTTPError, ValueError):
         raise HTTPException(
             status_code=502,
-            detail="The UniMERNet OCR service could not process this image.",
+            detail="The Uni-MuMER 3B OCR service could not process this image.",
         )
     return OCRScanResponse(
         lines=[
@@ -1848,6 +2334,184 @@ async def scan_uploaded_solution(
             "Confirm or edit each line before step verification."
         ),
     )
+
+
+@app.post(
+    "/api/v1/assessments/{assessment_id}/working-uploads",
+    response_model=AssessmentWorkingUploadResponse,
+)
+async def upload_assessment_working(
+    assessment_id: str,
+    question_id: str = Form(...),
+    retention_confirmed: bool = Form(...),
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AssessmentWorkingUploadResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    if not retention_confirmed:
+        raise HTTPException(
+            status_code=422,
+            detail="Confirm that this upload may be retained with your assessment.",
+        )
+    session = (
+        db.query(AssessmentSession)
+        .filter(
+            AssessmentSession.id == assessment_id,
+            AssessmentSession.user_id == current_user.id,
+        )
+        .first()
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    queue = json.loads(session.question_queue)
+    if (
+        session.status != "in_progress"
+        or not queue
+        or queue[0]["question_id"] != question_id
+    ):
+        raise HTTPException(status_code=409, detail="Question is not active.")
+
+    content_type = file.content_type or ""
+    size_limit = MAX_PDF_BYTES if content_type == "application/pdf" else 10 * 1024 * 1024
+    if content_type not in {"application/pdf", "image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(
+            status_code=415,
+            detail="Upload a JPEG, PNG, WebP image or PDF.",
+        )
+    file_bytes = await file.read(size_limit + 1)
+    if not file_bytes:
+        raise HTTPException(status_code=422, detail="The uploaded file is empty.")
+    if len(file_bytes) > size_limit:
+        raise HTTPException(status_code=413, detail="The uploaded file is too large.")
+
+    safe_filename = Path(file.filename or "working-upload").name[:255]
+    ocr_upload = UploadFile(
+        file=BytesIO(file_bytes),
+        filename=safe_filename,
+        headers=Headers({"content-type": content_type}),
+    )
+    try:
+        scan = await scan_uploaded_solution(ocr_upload, current_user)
+    finally:
+        await ocr_upload.close()
+    if len(scan.lines) > 40:
+        raise HTTPException(
+            status_code=422,
+            detail="This upload produced more than 40 OCR lines. Split the work into smaller pages.",
+        )
+
+    entry = AssessmentWorkingUpload(
+        student_id=current_user.id,
+        assessment_id=session.id,
+        question_id=question_id,
+        filename=safe_filename,
+        content_type=content_type,
+        file_data=file_bytes,
+        ocr_lines=json.dumps(
+            [line.model_dump() for line in scan.lines],
+            ensure_ascii=False,
+        ),
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return AssessmentWorkingUploadResponse(
+        id=entry.id,
+        assessment_id=entry.assessment_id,
+        question_id=entry.question_id,
+        filename=entry.filename,
+        content_type=entry.content_type,
+        lines=scan.lines,
+        confirmed=False,
+    )
+
+
+@app.put(
+    "/api/v1/assessments/{assessment_id}/working-uploads/{upload_id}/confirm",
+    response_model=AssessmentWorkingUploadResponse,
+)
+def confirm_assessment_working_transcription(
+    assessment_id: str,
+    upload_id: str,
+    request: AssessmentWorkingUploadConfirmRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AssessmentWorkingUploadResponse:
+    entry = (
+        db.query(AssessmentWorkingUpload)
+        .filter(
+            AssessmentWorkingUpload.id == upload_id,
+            AssessmentWorkingUpload.assessment_id == assessment_id,
+            AssessmentWorkingUpload.student_id == current_user.id,
+        )
+        .first()
+    )
+    if entry is None or entry.attempt_id is not None:
+        raise HTTPException(status_code=404, detail="Working upload not found.")
+
+    original_lines = json.loads(entry.ocr_lines)
+    submitted_lines = request.lines
+    if (
+        len(submitted_lines) != len(original_lines)
+        or {line.line_id for line in submitted_lines}
+        != {line["line_id"] for line in original_lines}
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Confirm or correct each original OCR line without adding or removing lines.",
+        )
+    corrected_text = "\n".join(line.latex.strip() for line in submitted_lines)
+    if len(corrected_text) > 4000:
+        raise HTTPException(
+            status_code=422,
+            detail="The confirmed transcription must be 4000 characters or fewer.",
+        )
+    confirmed_lines = [
+        line.model_copy(update={"confirmed": True}) for line in submitted_lines
+    ]
+    entry.confirmed_lines = json.dumps(
+        [line.model_dump() for line in confirmed_lines],
+        ensure_ascii=False,
+    )
+    db.commit()
+    return AssessmentWorkingUploadResponse(
+        id=entry.id,
+        assessment_id=entry.assessment_id,
+        question_id=entry.question_id,
+        filename=entry.filename,
+        content_type=entry.content_type,
+        lines=confirmed_lines,
+        confirmed=True,
+    )
+
+
+@app.delete(
+    "/api/v1/assessments/{assessment_id}/working-uploads/{upload_id}",
+    status_code=204,
+)
+def delete_assessment_working_upload(
+    assessment_id: str,
+    upload_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    entry = (
+        db.query(AssessmentWorkingUpload)
+        .filter(
+            AssessmentWorkingUpload.id == upload_id,
+            AssessmentWorkingUpload.assessment_id == assessment_id,
+            AssessmentWorkingUpload.student_id == current_user.id,
+            AssessmentWorkingUpload.attempt_id.is_(None),
+        )
+        .first()
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Working upload not found.")
+    db.delete(entry)
+    db.commit()
+    return Response(status_code=204)
 
 
 @app.post("/api/v1/steps/verify", response_model=StepVerifyResponse)
@@ -1948,12 +2612,12 @@ async def scan_uploaded_solution_batch(
             except httpx.ConnectError as exc:
                 raise HTTPException(
                     status_code=503,
-                    detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+                    detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
                 ) from exc
             except (httpx.HTTPError, ValueError) as exc:
                 raise HTTPException(
                     status_code=502,
-                    detail=f"UniMERNet could not process PDF page {pdf_page_index}.",
+                    detail=f"Uni-MuMER 3B could not process PDF page {pdf_page_index}.",
                 ) from exc
             page_count += len(page_images)
             providers.add(provider.__class__.__name__)
@@ -1968,12 +2632,12 @@ async def scan_uploaded_solution_batch(
         except httpx.ConnectError as exc:
             raise HTTPException(
                 status_code=503,
-                detail="UniMERNet OCR service is unavailable. Start the local OCR service.",
+                detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"UniMERNet could not process page {page_index}.",
+                detail=f"Uni-MuMER 3B could not process page {page_index}.",
             ) from exc
         page_count += 1
         for line in lines:
@@ -2213,6 +2877,68 @@ def curriculum_concepts() -> ConceptsResponse:
         ) from exc
 
 
+LESSONS_PATH = WORKSPACE_ROOT / "curriculum" / "concepts" / "lessons.json"
+
+
+@app.get(
+    "/api/v1/curriculum/concepts/{concept_id}/lesson",
+    response_model=ConceptLesson,
+)
+def curriculum_concept_lesson(
+    concept_id: str,
+    current_user: User | None = Depends(get_optional_user),
+) -> ConceptLesson:
+    concept = next(
+        (item for item in load_concepts() if item["id"] == concept_id),
+        None,
+    )
+    if concept is None:
+        raise HTTPException(status_code=404, detail="Concept not found.")
+    try:
+        with LESSONS_PATH.open(encoding="utf-8") as lesson_file:
+            lesson_data = json.load(lesson_file)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Lesson data is unavailable or invalid.",
+        ) from exc
+    lesson = next(
+        (
+            item
+            for item in lesson_data.get("lessons", [])
+            if item["concept_id"] == concept_id
+        ),
+        None,
+    )
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="Lesson not found.")
+
+    guided = [
+        AssessmentQuestion.model_validate(question)
+        for question in load_questions()
+        if question["concept_id"] == concept_id
+    ][:3]
+    learning_status: Literal["not_started", "learning"] = (
+        "learning" if current_user and current_user.current_concept_id == concept_id else "not_started"
+    )
+    return ConceptLesson(
+        concept_id=concept_id,
+        concept_name=concept["name"],
+        description=concept["description"],
+        learning_status=learning_status,
+        sections=[
+            LessonSection.model_validate(section)
+            for section in lesson["sections"]
+        ],
+        worked_examples=[
+            WorkedExample.model_validate(example)
+            for example in lesson["worked_examples"]
+        ],
+        guided_practice=guided,
+        visualization=lesson["visualization"],
+    )
+
+
 @app.get("/api/v1/curriculum/graph", response_model=ConceptGraphResponse)
 def concept_dependency_graph() -> ConceptGraphResponse:
     concepts = load_concepts()
@@ -2294,6 +3020,133 @@ def start_assessment(
     )
 
 
+@app.post(
+    "/api/v1/assessments/subtopic-test",
+    response_model=AssessmentStartResponse,
+)
+def start_subtopic_test(
+    request: SubtopicTestStartRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AssessmentStartResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    concepts = {concept["id"]: concept for concept in load_concepts()}
+    if request.concept_id not in concepts:
+        raise HTTPException(status_code=404, detail="Unknown subtopic concept.")
+    pool = [
+        question
+        for question in load_questions()
+        if question["concept_id"] == request.concept_id
+    ]
+    if len(pool) < 5:
+        raise HTTPException(
+            status_code=409,
+            detail="At least five reviewed questions are required for a subtopic test.",
+        )
+    selected: list[dict] = []
+    for difficulty in ("foundation", "application", "advanced"):
+        selected.extend(
+            question
+            for question in pool
+            if question["difficulty"] == difficulty
+        )
+    selected = selected[:5]
+    if len(selected) < 5:
+        selected = pool[:5]
+
+    assessment_id = str(uuid4())
+    queue = [{"question_id": item["id"], "depth": 0} for item in selected]
+    concept_name = concepts[request.concept_id]["name"]
+    session = AssessmentSession(
+        id=assessment_id,
+        user_id=current_user.id,
+        concept_id=request.concept_id,
+        test_type="subtopic_test",
+        test_name=f"{concept_name} - 5-question subtopic test",
+        subtopic_id=request.concept_id,
+        question_queue=json.dumps(queue),
+        asked_question_ids="[]",
+        status="in_progress",
+    )
+    db.add(session)
+    db.commit()
+    return AssessmentStartResponse(
+        assessment_id=assessment_id,
+        owner_token=None,
+        question=AssessmentQuestion.model_validate(selected[0]),
+        remaining=len(queue),
+        test_type="subtopic_test",
+        test_name=session.test_name,
+    )
+
+
+@app.post(
+    "/api/v1/assessments/chapter-test",
+    response_model=AssessmentStartResponse,
+)
+def start_chapter_test(
+    request: ChapterTestStartRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AssessmentStartResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    if request.chapter_id != "prototype-fractions":
+        raise HTTPException(
+            status_code=409,
+            detail="The 30-question chapter test is available only for the reviewed prototype fractions chapter.",
+        )
+
+    concept_ids = [
+        "fractions-understanding",
+        "equivalent-fractions",
+        "adding-unlike-fractions",
+    ]
+    selected: list[dict] = []
+    for concept_id in concept_ids:
+        pool = [
+            question
+            for question in load_questions()
+            if question["concept_id"] == concept_id
+        ]
+        if len(pool) < 10:
+            raise HTTPException(
+                status_code=409,
+                detail="Insufficient prototype chapter questions are available.",
+            )
+        selected.extend(pool[:10])
+    if len(selected) != 30:
+        raise HTTPException(
+            status_code=409,
+            detail="The prototype chapter test could not be assembled to exactly 30 questions.",
+        )
+
+    assessment_id = str(uuid4())
+    queue = [{"question_id": item["id"], "depth": 0} for item in selected]
+    session = AssessmentSession(
+        id=assessment_id,
+        user_id=current_user.id,
+        concept_id=request.chapter_id,
+        test_type="chapter_test",
+        test_name="Prototype Fractions - 30-question chapter test",
+        chapter_id=request.chapter_id,
+        question_queue=json.dumps(queue),
+        asked_question_ids="[]",
+        status="in_progress",
+    )
+    db.add(session)
+    db.commit()
+    return AssessmentStartResponse(
+        assessment_id=assessment_id,
+        owner_token=None,
+        question=AssessmentQuestion.model_validate(selected[0]),
+        remaining=len(queue),
+        test_type="chapter_test",
+        test_name=session.test_name,
+    )
+
+
 @app.post("/api/v1/assessments/answer", response_model=AssessmentAnswerResponse)
 def answer_assessment(
     request: AssessmentAnswerRequest,
@@ -2322,6 +3175,55 @@ def answer_assessment(
         raise HTTPException(status_code=400, detail="Question is not active.")
     if request.time_taken_ms < 0:
         raise HTTPException(status_code=422, detail="Time taken cannot be negative.")
+    working_uploads: list[AssessmentWorkingUpload] = []
+    if request.working_upload_ids:
+        if session.user_id is None or current_user is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Sign in to attach working uploads to an assessment.",
+            )
+        working_uploads = (
+            db.query(AssessmentWorkingUpload)
+            .filter(
+                AssessmentWorkingUpload.id.in_(request.working_upload_ids),
+                AssessmentWorkingUpload.student_id == current_user.id,
+                AssessmentWorkingUpload.assessment_id == session.id,
+                AssessmentWorkingUpload.question_id == request.question_id,
+                AssessmentWorkingUpload.attempt_id.is_(None),
+            )
+            .all()
+        )
+        if len(working_uploads) != len(request.working_upload_ids):
+            raise HTTPException(
+                status_code=404,
+                detail="One or more working uploads were not found for this question.",
+            )
+        if any(not upload.confirmed_lines for upload in working_uploads):
+            raise HTTPException(
+                status_code=409,
+                detail="Confirm the OCR transcription before submitting working.",
+            )
+    confirmed_transcriptions = [
+        "\n".join(
+            line["latex"].strip()
+            for line in json.loads(upload.confirmed_lines or "[]")
+        )
+        for upload in working_uploads
+    ]
+    working_parts = [
+        part
+        for part in [
+            request.working_text.strip() if request.working_text else "",
+            *confirmed_transcriptions,
+        ]
+        if part
+    ]
+    combined_working_text = "\n".join(working_parts) or None
+    if combined_working_text and len(combined_working_text) > 4000:
+        raise HTTPException(
+            status_code=422,
+            detail="Combined typed and uploaded working must be 4000 characters or fewer.",
+        )
     normalised_response = request.response.strip().lower()
     normalised_answer = str(question["answer"]).strip().lower()
     correct = normalised_response == normalised_answer
@@ -2333,24 +3235,32 @@ def answer_assessment(
     )
     if not correct and error_tag is None:
         error_tag = "unclassified_error"
-    db.add(
-        AssessmentAttempt(
-            session_id=session.id,
-            user_id=session.user_id,
-            question_id=question["id"],
-            concept_id=question["concept_id"],
-            response=request.response.strip(),
-            correct=correct,
-            time_taken_ms=request.time_taken_ms,
-            confidence_before=request.confidence_before,
-            error_category=error_tag,
-            difficulty=question["difficulty"],
-            is_prerequisite=is_prerequisite,
-        )
+    attempt = AssessmentAttempt(
+        session_id=session.id,
+        user_id=session.user_id,
+        question_id=question["id"],
+        question_prompt=question["prompt"],
+        expected_answer=str(question["answer"]),
+        answer_explanation=question["explanation"],
+        concept_id=question["concept_id"],
+        response=request.response.strip(),
+        working_text=combined_working_text,
+        correct=correct,
+        time_taken_ms=request.time_taken_ms,
+        confidence_before=request.confidence_before,
+        error_category=error_tag,
+        difficulty=question["difficulty"],
+        is_prerequisite=is_prerequisite,
     )
-    confidence_state = update_bug_bank(
+    db.add(attempt)
+    db.flush()
+    for upload in working_uploads:
+        upload.attempt_id = attempt.id
+    confidence_state, repeated_mistake = update_bug_bank(
         db,
         session.user_id,
+        session.id,
+        attempt.id,
         question,
         request.response,
         correct,
@@ -2359,7 +3269,7 @@ def answer_assessment(
     asked.append(request.question_id)
     queue.pop(0)
 
-    if not correct:
+    if not correct and session.test_type == "adaptive":
         concept_map = {concept["id"]: concept for concept in load_concepts()}
         concept = concept_map.get(question["concept_id"], {})
         current_depth = int(current_item["depth"])
@@ -2401,13 +3311,50 @@ def answer_assessment(
         )
 
     return AssessmentAnswerResponse(
+        attempt_id=attempt.id,
         correct=correct,
         explanation=question["explanation"],
         question=next_question,
         remaining=len(queue),
         complete=complete,
         confidence_pattern=confidence_state,
+        repeated_mistake=repeated_mistake,
     )
+
+
+@app.post("/api/v1/assessments/reflection")
+def save_assessment_reflection(
+    request: AssessmentReflectionRequest,
+    current_user: User | None = Depends(get_optional_user),
+    owner_token: str | None = Header(default=None, alias="X-Assessment-Owner-Token"),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    session = (
+        db.query(AssessmentSession)
+        .filter(AssessmentSession.id == request.assessment_id)
+        .first()
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    require_assessment_owner(session, current_user, owner_token)
+    attempt = (
+        db.query(AssessmentAttempt)
+        .filter(
+            AssessmentAttempt.session_id == session.id,
+            AssessmentAttempt.question_id == request.question_id,
+        )
+        .order_by(AssessmentAttempt.created_at.desc())
+        .first()
+    )
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Assessment response not found.")
+    attempt.reflection_category = request.reflection_category
+    attempt.partial_attempt = request.partial_attempt
+    attempt.reflection_note = (
+        request.reflection_note.strip() if request.reflection_note else None
+    )
+    db.commit()
+    return {"status": "saved"}
 
 
 @app.get("/api/v1/assessments/results/{assessment_id}", response_model=AssessmentResult)
@@ -2433,14 +3380,20 @@ def assessment_results(
         .filter(AssessmentAttempt.session_id == session.id)
         .all()
     )
-    target_attempts = [
-        attempt for attempt in attempts if attempt.concept_id == session.concept_id
-    ]
+    target_attempts = (
+        attempts
+        if session.test_type == "chapter_test"
+        else [
+            attempt
+            for attempt in attempts
+            if attempt.concept_id == session.concept_id
+        ]
+    )
     if not target_attempts:
         raise HTTPException(status_code=409, detail="Assessment has no recorded answers.")
 
     concepts = {concept["id"]: concept for concept in load_concepts()}
-    target = concepts[session.concept_id]
+    target = concepts.get(session.concept_id)
     correct_count = sum(attempt.correct for attempt in target_attempts)
     total_count = len(target_attempts)
     score_percent = round(100 * correct_count / total_count)
@@ -2451,11 +3404,49 @@ def assessment_results(
     else:
         mastery_band = "needs_foundation"
 
-    prerequisites = [
-        Concept.model_validate(concepts[prerequisite_id])
-        for prerequisite_id in target["prerequisites"]
-        if prerequisite_id in concepts
-    ]
+    prerequisites = (
+        [
+            Concept.model_validate(concepts[prerequisite_id])
+            for prerequisite_id in target["prerequisites"]
+            if prerequisite_id in concepts
+        ]
+        if target
+        else []
+    )
+    subtopic_totals: dict[str, list[bool]] = {}
+    difficulty_totals: dict[str, list[bool]] = {}
+    confidence_totals = {
+        "very_unsure": 0,
+        "unsure": 0,
+        "somewhat_confident": 0,
+        "confident": 0,
+        "very_confident": 0,
+    }
+    concepts_by_id = concepts
+    for attempt in target_attempts:
+        subtopic_name = concepts_by_id.get(attempt.concept_id, {}).get(
+            "name", attempt.concept_id
+        )
+        subtopic_totals.setdefault(subtopic_name, []).append(attempt.correct)
+        difficulty_totals.setdefault(attempt.difficulty, []).append(attempt.correct)
+        if attempt.confidence_before is not None:
+            confidence_key = {
+                1: "very_unsure",
+                2: "unsure",
+                3: "somewhat_confident",
+                4: "confident",
+                5: "very_confident",
+            }.get(attempt.confidence_before)
+            if confidence_key:
+                confidence_totals[confidence_key] += 1
+    subtopic_performance = {
+        name: round(100 * sum(values) / len(values))
+        for name, values in subtopic_totals.items()
+    }
+    difficulty_performance = {
+        name: round(100 * sum(values) / len(values))
+        for name, values in difficulty_totals.items()
+    }
 
     result = AssessmentResult(
         assessment_id=assessment_id,
@@ -2465,6 +3456,9 @@ def assessment_results(
         score_percent=score_percent,
         mastery_band=mastery_band,
         prerequisites_to_review=prerequisites,
+        subtopic_performance=subtopic_performance,
+        difficulty_performance=difficulty_performance,
+        confidence_distribution=confidence_totals,
     )
 
     if not db.query(AssessmentHistory).filter(
@@ -2548,6 +3542,60 @@ def student_dashboard(
         average_score = 0
 
     concepts = {concept["id"]: concept for concept in load_concepts()}
+    all_histories = (
+        db.query(AssessmentHistory)
+        .filter(AssessmentHistory.user_id == current_user.id)
+        .order_by(AssessmentHistory.created_at.desc())
+        .all()
+    )
+    assessment_ids = [history.assessment_id for history in all_histories]
+    sessions = (
+        db.query(AssessmentSession)
+        .filter(
+            AssessmentSession.id.in_(assessment_ids),
+            AssessmentSession.user_id == current_user.id,
+        )
+        .all()
+        if assessment_ids
+        else []
+    )
+    sessions_by_id = {session.id: session for session in sessions}
+    independent_history_by_concept: dict[str, list[AssessmentHistory]] = {}
+    for history in all_histories:
+        session = sessions_by_id.get(history.assessment_id)
+        if (
+            session is None
+            or session.revision_of_id is not None
+            or session.bug_bank_entry_id is not None
+            or session.test_type == "chapter_test"
+        ):
+            continue
+        independent_history_by_concept.setdefault(history.concept_id, []).append(
+            history
+        )
+    topic_mastery: list[TopicMasterySummary] = []
+    for concept_id, topic_histories in independent_history_by_concept.items():
+        average_topic_score = sum(
+            history.score_percent for history in topic_histories
+        ) / len(topic_histories)
+        topic_mastery.append(
+            TopicMasterySummary(
+                concept_id=concept_id,
+                concept_name=concepts.get(concept_id, {}).get("name", concept_id),
+                assessment_count=len(topic_histories),
+                average_score=round(average_topic_score),
+                status=(
+                    "mastered"
+                    if len(topic_histories) >= MASTERY_MIN_ASSESSMENTS
+                    and average_topic_score >= MASTERY_SCORE_THRESHOLD
+                    else "in_progress"
+                ),
+                last_assessed=topic_histories[0].created_at,
+            )
+        )
+    topic_mastery.sort(
+        key=lambda item: (item.status != "in_progress", item.concept_name.casefold())
+    )
     recent: list[AssessmentResult] = []
     weak_concepts: list[str] = []
     for history in histories:
@@ -2579,6 +3627,7 @@ def student_dashboard(
         average_score=average_score,
         recent_assessments=recent,
         weak_concepts=weak_concepts,
+        topic_mastery=topic_mastery,
     )
 
 
@@ -2612,6 +3661,7 @@ def student_bug_bank(
     return BugBankResponse(
         entries=[
             BugBankItem(
+                id=entry.id,
                 concept_id=entry.concept_id,
                 concept_name=concepts.get(entry.concept_id, {}).get(
                     "name", entry.concept_id
@@ -2619,12 +3669,401 @@ def student_bug_bank(
                 error_tag=entry.error_tag,
                 first_seen=entry.first_seen,
                 last_seen=entry.last_seen,
+                next_review_at=entry.next_review_at,
                 count=entry.count,
                 status=entry.status,
+                priority=bug_bank_priority(entry.count),
             )
             for entry in entries
         ],
         confidence_patterns=patterns,
+    )
+
+
+@app.get(
+    "/api/v1/student/assessments",
+    response_model=StudentAssessmentHistoryResponse,
+)
+def student_assessment_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StudentAssessmentHistoryResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    concepts = {concept["id"]: concept for concept in load_concepts()}
+    questions = {question["id"]: question for question in load_questions()}
+    histories = (
+        db.query(AssessmentHistory)
+        .filter(AssessmentHistory.user_id == current_user.id)
+        .order_by(AssessmentHistory.created_at.desc())
+        .all()
+    )
+    assessments: list[StudentAssessmentHistoryItem] = []
+    for history in histories:
+        session = (
+            db.query(AssessmentSession)
+            .filter(
+                AssessmentSession.id == history.assessment_id,
+                AssessmentSession.user_id == current_user.id,
+                AssessmentSession.status == "completed",
+            )
+            .first()
+        )
+        if session is None:
+            continue
+        attempts = (
+            db.query(AssessmentAttempt)
+            .filter(
+                AssessmentAttempt.session_id == session.id,
+                AssessmentAttempt.user_id == current_user.id,
+            )
+            .order_by(AssessmentAttempt.created_at.asc())
+            .all()
+        )
+        uploads_by_attempt: dict[str, list[AssessmentWorkingUpload]] = {}
+        if attempts:
+            uploads = (
+                db.query(AssessmentWorkingUpload)
+                .filter(
+                    AssessmentWorkingUpload.student_id == current_user.id,
+                    AssessmentWorkingUpload.attempt_id.in_(
+                        [attempt.id for attempt in attempts]
+                    ),
+                )
+                .order_by(AssessmentWorkingUpload.created_at.asc())
+                .all()
+            )
+            for upload in uploads:
+                if upload.attempt_id:
+                    uploads_by_attempt.setdefault(upload.attempt_id, []).append(upload)
+        question_details = []
+        for attempt in attempts:
+            question = questions.get(attempt.question_id)
+            if question is None:
+                raise HTTPException(
+                    status_code=500,
+                    detail="A recorded assessment question is unavailable.",
+                )
+            question_details.append(
+                StudentAssessmentQuestionDetail(
+                    question_id=attempt.question_id,
+                    prompt=attempt.question_prompt or question["prompt"],
+                    submitted_answer=attempt.response,
+                    working_text=attempt.working_text,
+                    working_uploads=[
+                        AssessmentWorkingUploadSummary(
+                            id=upload.id,
+                            filename=upload.filename,
+                            content_type=upload.content_type,
+                            confirmed_transcription=(
+                                "\n".join(
+                                    line["latex"]
+                                    for line in json.loads(upload.confirmed_lines)
+                                )
+                                if upload.confirmed_lines
+                                else None
+                            ),
+                            created_at=upload.created_at,
+                        )
+                        for upload in uploads_by_attempt.get(attempt.id, [])
+                    ],
+                    correct_answer=attempt.expected_answer or str(question["answer"]),
+                    explanation=attempt.answer_explanation or question["explanation"],
+                    correct=attempt.correct,
+                    confidence=attempt.confidence_before,
+                    error_category=attempt.error_category,
+                    reflection_category=attempt.reflection_category,
+                    partial_attempt=attempt.partial_attempt,
+                    reflection_note=attempt.reflection_note,
+                    difficulty=attempt.difficulty,
+                    is_prerequisite=attempt.is_prerequisite,
+                )
+            )
+        assessments.append(
+            StudentAssessmentHistoryItem(
+                assessment_id=history.assessment_id,
+                concept_id=history.concept_id,
+                concept_name=(
+                    session.test_name
+                    if session.test_name
+                    else concepts.get(history.concept_id, {}).get(
+                        "name", history.concept_id
+                    )
+                ),
+                test_type=(
+                    "revision"
+                    if session.revision_of_id
+                    else "bug_bank_practice"
+                    if session.bug_bank_entry_id
+                    else session.test_type
+                ),
+                test_name=session.test_name,
+                attempted_at=session.completed_at or history.created_at,
+                correct=history.correct,
+                total=history.total,
+                score_percent=history.score_percent,
+                mastery_band=history.mastery_band,
+                revision_of_id=session.revision_of_id,
+                bug_bank_entry_id=session.bug_bank_entry_id,
+                questions=question_details,
+            )
+        )
+    return StudentAssessmentHistoryResponse(assessments=assessments)
+
+
+@app.get(
+    "/api/v1/student/assessments/{assessment_id}/working-uploads/{upload_id}/file"
+)
+def get_student_assessment_working_upload(
+    assessment_id: str,
+    upload_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    upload = (
+        db.query(AssessmentWorkingUpload)
+        .filter(
+            AssessmentWorkingUpload.id == upload_id,
+            AssessmentWorkingUpload.assessment_id == assessment_id,
+            AssessmentWorkingUpload.student_id == current_user.id,
+            AssessmentWorkingUpload.attempt_id.is_not(None),
+        )
+        .first()
+    )
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Working upload not found.")
+    return Response(
+        content=upload.file_data,
+        media_type=upload.content_type,
+        headers={
+            "Content-Disposition": (
+                f"inline; filename*=UTF-8''{quote(upload.filename, safe='')}"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.post(
+    "/api/v1/student/assessments/{assessment_id}/revise",
+    response_model=AssessmentStartResponse,
+)
+def revise_student_assessment(
+    assessment_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AssessmentStartResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    original = (
+        db.query(AssessmentSession)
+        .filter(
+            AssessmentSession.id == assessment_id,
+            AssessmentSession.user_id == current_user.id,
+            AssessmentSession.status == "completed",
+        )
+        .first()
+    )
+    if original is None:
+        raise HTTPException(status_code=404, detail="Completed assessment not found.")
+    incorrect_attempts = (
+        db.query(AssessmentAttempt)
+        .filter(
+            AssessmentAttempt.session_id == original.id,
+            AssessmentAttempt.user_id == current_user.id,
+            AssessmentAttempt.concept_id == original.concept_id,
+            AssessmentAttempt.correct.is_(False),
+            AssessmentAttempt.is_prerequisite.is_(False),
+        )
+        .order_by(AssessmentAttempt.created_at.asc())
+        .all()
+    )
+    question_ids = list(dict.fromkeys(item.question_id for item in incorrect_attempts))
+    if not question_ids:
+        raise HTTPException(
+            status_code=409,
+            detail="This assessment has no incorrect target questions to revise.",
+        )
+    questions = {question["id"]: question for question in load_questions()}
+    if any(question_id not in questions for question_id in question_ids):
+        raise HTTPException(
+            status_code=500,
+            detail="A recorded assessment question is unavailable.",
+        )
+
+    revision_id = str(uuid4())
+    revision = AssessmentSession(
+        id=revision_id,
+        user_id=current_user.id,
+        concept_id=original.concept_id,
+        revision_of_id=original.id,
+        question_queue=json.dumps(
+            [{"question_id": question_id, "depth": 0} for question_id in question_ids]
+        ),
+        asked_question_ids="[]",
+        status="in_progress",
+    )
+    db.add(revision)
+    db.commit()
+    return AssessmentStartResponse(
+        assessment_id=revision_id,
+        question=AssessmentQuestion.model_validate(questions[question_ids[0]]),
+        remaining=len(question_ids),
+    )
+
+
+@app.get(
+    "/api/v1/student/bug-bank/{entry_id}",
+    response_model=BugBankEntryDetails,
+)
+def student_bug_bank_entry(
+    entry_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BugBankEntryDetails:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    entry = (
+        db.query(BugBankEntry)
+        .filter(
+            BugBankEntry.id == entry_id,
+            BugBankEntry.student_id == current_user.id,
+        )
+        .first()
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Bug Bank entry not found.")
+
+    concepts = {concept["id"]: concept for concept in load_concepts()}
+    questions = {question["id"]: question for question in load_questions()}
+    occurrences = (
+        db.query(BugBankOccurrence)
+        .filter(
+            BugBankOccurrence.entry_id == entry.id,
+            BugBankOccurrence.student_id == current_user.id,
+        )
+        .order_by(BugBankOccurrence.created_at.desc())
+        .all()
+    )
+    attempts = {
+        attempt.id: attempt
+        for attempt in db.query(AssessmentAttempt)
+        .filter(
+            AssessmentAttempt.user_id == current_user.id,
+            AssessmentAttempt.id.in_([item.attempt_id for item in occurrences]),
+        )
+        .all()
+    }
+    if any(item.attempt_id not in attempts for item in occurrences):
+        raise HTTPException(
+            status_code=500,
+            detail="An occurrence's assessment record is unavailable.",
+        )
+    if any(item.question_id not in questions for item in occurrences):
+        raise HTTPException(
+            status_code=500,
+            detail="An occurrence's question content is unavailable.",
+        )
+    return BugBankEntryDetails(
+        id=entry.id,
+        concept_id=entry.concept_id,
+        concept_name=concepts.get(entry.concept_id, {}).get(
+            "name", entry.concept_id
+        ),
+        error_tag=entry.error_tag,
+        first_seen=entry.first_seen,
+        last_seen=entry.last_seen,
+        next_review_at=entry.next_review_at,
+        count=entry.count,
+        status=entry.status,
+        priority=bug_bank_priority(entry.count),
+        occurrences=[
+            BugBankOccurrenceItem(
+                attempt_id=occurrence.attempt_id,
+                assessment_id=attempts[occurrence.attempt_id].session_id,
+                source=occurrence.source,
+                concept_id=occurrence.concept_id,
+                question_id=occurrence.question_id,
+                question_prompt=occurrence.question_prompt,
+                response=occurrence.response,
+                expected_answer=(
+                    attempts[occurrence.attempt_id].expected_answer
+                    or questions[occurrence.question_id]["answer"]
+                ),
+                explanation=(
+                    attempts[occurrence.attempt_id].answer_explanation
+                    or questions[occurrence.question_id]["explanation"]
+                ),
+                working_text=attempts[occurrence.attempt_id].working_text,
+                reflection_category=attempts[occurrence.attempt_id].reflection_category,
+                reflection_note=attempts[occurrence.attempt_id].reflection_note,
+                error_category=occurrence.error_category,
+                priority_at_time=occurrence.priority_at_time,
+                created_at=occurrence.created_at,
+            )
+            for occurrence in occurrences
+        ],
+    )
+
+
+@app.post(
+    "/api/v1/student/bug-bank/{entry_id}/practice",
+    response_model=AssessmentStartResponse,
+)
+def start_bug_bank_practice(
+    entry_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AssessmentStartResponse:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Student role required.")
+    entry = (
+        db.query(BugBankEntry)
+        .filter(
+            BugBankEntry.id == entry_id,
+            BugBankEntry.student_id == current_user.id,
+        )
+        .first()
+    )
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Bug Bank entry not found.")
+    if entry.error_tag == "unclassified_error":
+        raise HTTPException(
+            status_code=409,
+            detail="This mistake needs review before targeted practice is available.",
+        )
+    questions = [
+        question
+        for question in load_questions()
+        if question["concept_id"] == entry.concept_id
+        and entry.error_tag in set(question.get("distractor_tags", {}).values())
+        and question["difficulty"] in {"foundation", "application"}
+        and verify_question_answer(question)
+    ]
+    if not questions:
+        raise HTTPException(
+            status_code=409,
+            detail="No reviewed practice questions target this mistake yet.",
+        )
+    assessment_id = str(uuid4())
+    queue = [{"question_id": question["id"], "depth": 0} for question in questions]
+    session = AssessmentSession(
+        id=assessment_id,
+        user_id=current_user.id,
+        concept_id=entry.concept_id,
+        bug_bank_entry_id=entry.id,
+        question_queue=json.dumps(queue),
+        asked_question_ids="[]",
+        status="in_progress",
+    )
+    db.add(session)
+    db.commit()
+    return AssessmentStartResponse(
+        assessment_id=assessment_id,
+        question=AssessmentQuestion.model_validate(questions[0]),
+        remaining=len(queue),
     )
 
 
@@ -2641,7 +4080,10 @@ def revision_plan(
             BugBankEntry.student_id == current_user.id,
             BugBankEntry.status != "resolved",
         )
-        .order_by(BugBankEntry.last_seen.desc())
+        .order_by(
+            BugBankEntry.next_review_at.asc(),
+            BugBankEntry.count.desc(),
+        )
         .limit(10)
         .all()
     )
@@ -2656,22 +4098,26 @@ def revision_plan(
             for question in question_by_concept.get(entry.concept_id, [])
             if verify_question_answer(question)
             and question["difficulty"] in {"foundation", "application"}
+            and entry.error_tag
+            in set(question.get("distractor_tags", {}).values())
         ]
         for question in candidates[:2]:
             exercises.append(
                 RevisionExercise(
                     id=question["id"],
+                    entry_id=entry.id,
                     concept_id=entry.concept_id,
                     prompt=question["prompt"],
                     difficulty=question["difficulty"],
                     error_tag=entry.error_tag,
+                    next_review_at=entry.next_review_at,
                 )
             )
     return RevisionPlanResponse(
         entries=exercises,
         notice=(
-            "Revision exercises are derived from the student's unresolved Bug Bank "
-            "topics and have answer keys that passed supported automated checks."
+            "Revision exercises target an error tag from the unresolved Bug Bank "
+            "entry and have answer keys that passed supported automated checks."
         ),
     )
 

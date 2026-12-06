@@ -79,10 +79,10 @@ CASES = (
         current_confirmed=False,
     ),
     VerificationCase(
-        "low OCR confidence",
+        "manual review overrides low OCR confidence",
         "x=2",
         "x=2",
-        "unverifiable",
+        "valid",
         current_confidence=0.3,
     ),
 )

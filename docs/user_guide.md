@@ -32,17 +32,19 @@ enrolled in one of that teacher's classes.
 
 ## OCR scenario
 
-OCR uses only UniMERNet and requires the separate Python 3.10 CPU OCR service
-to be running, with `UNIMERNET_MODEL_PATH` set to the checkpoint directory,
-as well as an authenticated account. Upload an image or a PDF of up to 10
+OCR uses only Uni-MuMER 3B and requires the separate local OCR service to be
+running on port 8002 with the model checkpoint downloaded, as well as an
+authenticated account. Use a CUDA GPU with at least 12 GiB VRAM for the
+tested configuration. Upload an image or a PDF of up to 10
 pages (20 MB maximum). PDF pages are rendered at 200 DPI and processed in
 memory; larger documents must be split into smaller page ranges. Inspect and
 correct each transcribed line, and confirm the transcription before step
-verification. UniMERNet recognizes formulas, not general handwritten prose,
-and does not provide a calibrated confidence score. Treat its transcription
-and symbolic checks as assistance, not proof that the handwriting was
-recognized correctly. In the current small 100-formula evaluation,
-normalized exact match was 21% and CER was 0.4802.
+verification. Uni-MuMER 3B recognizes formulas, not general handwritten prose,
+and does not provide a calibrated confidence score. In the current small
+100-formula evaluation, strict LaTeX-string exact match was 0/100 (CER 0.7882);
+ignoring whitespace and one outer `$` pair produced 33/100 exact matches
+(CER 0.2016). Treat its transcription and symbolic checks as assistance, not
+proof that the handwriting was recognized correctly.
 
 After OCR, confirm each line individually in document order. The line verifier
 checks each confirmed transformation, while the optional AI analysis receives

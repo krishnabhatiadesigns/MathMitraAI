@@ -17,16 +17,16 @@ def test_curated_sympy_step_benchmark_matches_expected_statuses() -> None:
         "rate": 1.0,
     }
     assert report["determinate_decisions"] == {
-        "correct": 11,
-        "total": 11,
+        "correct": 12,
+        "total": 12,
         "accuracy": 1.0,
     }
     assert report["expected_abstentions"] == {
-        "correct": 5,
-        "total": 5,
+        "correct": 4,
+        "total": 4,
         "rate": 1.0,
     }
-    assert report["decision_coverage"] == 0.6875
+    assert report["decision_coverage"] == 0.75
 
 
 @pytest.mark.parametrize(
@@ -133,17 +133,7 @@ def test_verify_steps_abstains_for_unsupported_latex(latex: str) -> None:
     assert lines[1].status == "unverifiable"
 
 
-@pytest.mark.parametrize(
-    ("confirmed", "confidence"),
-    [
-        (False, 0.9),
-        (True, 0.30),
-    ],
-)
-def test_verify_steps_abstains_for_unconfirmed_or_low_confidence(
-    confirmed: bool,
-    confidence: float,
-) -> None:
+def test_verify_steps_abstains_for_unconfirmed_transcription() -> None:
     lines, first_invalid = verify_steps(
         [
             {
@@ -155,8 +145,8 @@ def test_verify_steps_abstains_for_unconfirmed_or_low_confidence(
             {
                 "line_id": "current",
                 "latex": "x=2",
-                "confirmed": confirmed,
-                "confidence": confidence,
+                "confirmed": False,
+                "confidence": 0.3,
             },
         ]
     )

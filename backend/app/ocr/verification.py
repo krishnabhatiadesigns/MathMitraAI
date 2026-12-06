@@ -178,7 +178,6 @@ def verify_steps(lines: list[dict]) -> tuple[list[VerifiedStep], str | None]:
     for index, line in enumerate(lines):
         line_id = line["line_id"]
         latex = line["latex"]
-        confidence = line.get("confidence")
         confirmed = bool(line.get("confirmed", False))
         if not confirmed:
             parsed.append(None)
@@ -188,18 +187,6 @@ def verify_steps(lines: list[dict]) -> tuple[list[VerifiedStep], str | None]:
                     latex,
                     "unverifiable",
                     "Confirm or edit this transcription before step verification.",
-                    [],
-                )
-            )
-            continue
-        if confidence is not None and confidence < 0.65:
-            parsed.append(None)
-            line_status.append(
-                VerifiedStep(
-                    line_id,
-                    latex,
-                    "unverifiable",
-                    "OCR confidence is low; edit and confirm this line before verification.",
                     [],
                 )
             )

@@ -27,17 +27,21 @@ Alembic migrations instead of direct table creation before the first release.
   marked unverifiable.
 - `APIFY_API_TOKEN`: backend-only Apify token used for YouTube searches.
 - `APIFY_YOUTUBE_ACTOR_ID`: Apify actor ID, default `streamers/youtube-scraper`.
-- OCR uses only the UniMERNet checkpoint through a separate Python 3.10 CPU
-  service. Install `backend/requirements-unimernet.txt`, set
-  `UNIMERNET_MODEL_PATH` to the local checkpoint directory, and keep the
-  service on `127.0.0.1:8001` (or configure `UNIMERNET_OCR_URL`).
+- OCR uses only Uni-MuMER 3B through a separate local HTTP service on port
+  8002. It downloads an approximately 8.1 GB checkpoint on first start and
+  needs a CUDA GPU with at least 12 GiB VRAM for the tested configuration.
+  Install `backend/requirements-unimumer.txt`; configure `UNIMUMER_MODEL_ID`
+  or `UNIMUMER_OCR_URL` only when overriding their defaults.
 - The backend can rasterize uploaded PDFs with PyMuPDF (up to 10 pages and
   20 MB per upload); page images are processed in memory and not retained.
-- UniMERNet currently returns no calibrated confidence score. Learners must
-  review and confirm each transcription; the 100-formula evaluation scored
-  21% normalized exact match and CER 0.4802 on a small balanced sample.
-- OCR images are processed in memory by both services; no image files are
-  retained. Do not expose the internal OCR service publicly.
+- Uni-MuMER 3B returns no calibrated confidence score. Learners must review
+  and confirm each transcription. On a fixed 100-image held-out
+  CROHME/MathWriting sample, it scored 0/100 exact LaTeX-string matches (CER
+  0.7882); a supplementary whitespace- and outer-math-delimiter-insensitive
+  score was 33/100 exact (CER 0.2016). This small public-data result is not
+  evidence of real-student or production accuracy.
+- OCR images are processed in memory; no image files are retained. Do not
+  expose the internal OCR service publicly.
 - For local development, copy `.env.example` to `.env`. The backend loads that
   root-level file before database initialization; it is git-ignored. Empty
   optional credentials intentionally leave their integrations unavailable.
