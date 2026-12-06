@@ -1,11 +1,12 @@
 import io
 import os
+import secrets
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from threading import Lock
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
@@ -104,13 +105,25 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="MathMitra Uni-MuMER 3B OCR", lifespan=lifespan)
 
 
+def require_api_key(authorization: str | None = Header(default=None)) -> None:
+    api_key = os.getenv("UNIMUMER_OCR_API_KEY", "").strip()
+    if not api_key:
+        return
+    expected = f"Bearer {api_key}"
+    if authorization is None or not secrets.compare_digest(authorization, expected):
+        raise HTTPException(status_code=401, detail="Missing or invalid OCR API key.")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "model": "uni-mumer-3b"}
 
 
 @app.post("/recognize")
-async def recognize(request: Request) -> JSONResponse:
+async def recognize(
+    request: Request,
+    _: None = Depends(require_api_key),
+) -> JSONResponse:
     image_bytes = await request.body()
     if not image_bytes:
         raise HTTPException(status_code=422, detail="The image is empty.")

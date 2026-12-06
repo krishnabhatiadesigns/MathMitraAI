@@ -27,11 +27,13 @@ Alembic migrations instead of direct table creation before the first release.
   marked unverifiable.
 - `APIFY_API_TOKEN`: backend-only Apify token used for YouTube searches.
 - `APIFY_YOUTUBE_ACTOR_ID`: Apify actor ID, default `streamers/youtube-scraper`.
-- OCR uses only Uni-MuMER 3B through a separate local HTTP service on port
-  8002. It downloads an approximately 8.1 GB checkpoint on first start and
-  needs a CUDA GPU with at least 12 GiB VRAM for the tested configuration.
-  Install `backend/requirements-unimumer.txt`; configure `UNIMUMER_MODEL_ID`
-  or `UNIMUMER_OCR_URL` only when overriding their defaults.
+- OCR uses only Uni-MuMER 3B through a separate HTTP service on port 8002. It
+  downloads an approximately 8.1 GB checkpoint on first start and needs a
+  CUDA GPU with at least 12 GiB VRAM for the tested configuration. Install
+  `backend/requirements-unimumer.txt`; configure `UNIMUMER_MODEL_ID`,
+  `UNIMUMER_OCR_URL`, and `UNIMUMER_OCR_API_KEY` as needed. A Colab tunnel is
+  available for demos in `ml/colab_unimumer_ocr_api.ipynb`; its runtime and
+  URL are temporary, so it is not production hosting.
 - The backend can rasterize uploaded PDFs with PyMuPDF (up to 10 pages and
   20 MB per upload); page images are processed in memory and not retained.
 - Uni-MuMER 3B returns no calibrated confidence score. Learners must review
@@ -40,8 +42,9 @@ Alembic migrations instead of direct table creation before the first release.
   0.7882); a supplementary whitespace- and outer-math-delimiter-insensitive
   score was 33/100 exact (CER 0.2016). This small public-data result is not
   evidence of real-student or production accuracy.
-- OCR images are processed in memory; no image files are retained. Do not
-  expose the internal OCR service publicly.
+- OCR images are processed in memory; no image files are retained. If the
+  service is reachable through a tunnel, set `UNIMUMER_OCR_API_KEY` and keep
+  the key only on the backend, never in frontend code.
 - For local development, copy `.env.example` to `.env`. The backend loads that
   root-level file before database initialization; it is git-ignored. Empty
   optional credentials intentionally leave their integrations unavailable.

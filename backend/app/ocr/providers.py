@@ -27,10 +27,15 @@ class UniMuMERProvider(OCRProvider):
         if not encoded:
             raise ValueError("Could not encode Uni-MuMER OCR line.")
 
+        headers = {"Content-Type": "image/png"}
+        api_key = os.getenv("UNIMUMER_OCR_API_KEY", "").strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
         response = httpx.post(
             self.service_url,
             content=buffer.tobytes(),
-            headers={"Content-Type": "image/png"},
+            headers=headers,
             timeout=httpx.Timeout(180.0, connect=10.0),
         )
         response.raise_for_status()

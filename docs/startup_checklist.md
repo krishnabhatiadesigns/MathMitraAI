@@ -61,6 +61,13 @@ Health check:
 Invoke-RestMethod http://127.0.0.1:8002/health
 ```
 
+For a Colab-hosted demo, run
+[`ml/colab_unimumer_ocr_api.ipynb`](../ml/colab_unimumer_ocr_api.ipynb) with a
+GPU runtime. Set its printed HTTPS URL and API key as `UNIMUMER_OCR_URL` and
+`UNIMUMER_OCR_API_KEY` in the backend host's settings. Keep the runtime
+connected; Colab can disconnect and its temporary URL changes after restart.
+Never put the OCR key in frontend code or expose the tunnel without the key.
+
 Keep the service on `127.0.0.1`; do not expose it publicly. If it is
 unavailable, the backend returns a clear 503 response. The benchmark and its
 small public-data result are documented in

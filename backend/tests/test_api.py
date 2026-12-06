@@ -2033,7 +2033,7 @@ def test_ocr_scan_reports_unavailable_unimumer_service(monkeypatch) -> None:
     )
 
     assert response.status_code == 503
-    assert "Start the local OCR service" in response.json()["detail"]
+    assert "Check UNIMUMER_OCR_URL" in response.json()["detail"]
 
 
 def test_step_verification_is_conservative_and_reports_first_invalid() -> None:

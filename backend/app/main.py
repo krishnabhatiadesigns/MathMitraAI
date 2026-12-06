@@ -2261,7 +2261,7 @@ async def scan_uploaded_solution(
         except httpx.ConnectError as exc:
             raise HTTPException(
                 status_code=503,
-                detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
+                detail="Uni-MuMER 3B OCR service is unavailable. Check UNIMUMER_OCR_URL and service status.",
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(
@@ -2310,7 +2310,7 @@ async def scan_uploaded_solution(
     except httpx.ConnectError as exc:
         raise HTTPException(
             status_code=503,
-            detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
+            detail="Uni-MuMER 3B OCR service is unavailable. Check UNIMUMER_OCR_URL and service status.",
         ) from exc
     except (httpx.HTTPError, ValueError):
         raise HTTPException(
@@ -2612,7 +2612,7 @@ async def scan_uploaded_solution_batch(
             except httpx.ConnectError as exc:
                 raise HTTPException(
                     status_code=503,
-                    detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
+                    detail="Uni-MuMER 3B OCR service is unavailable. Check UNIMUMER_OCR_URL and service status.",
                 ) from exc
             except (httpx.HTTPError, ValueError) as exc:
                 raise HTTPException(
@@ -2632,7 +2632,7 @@ async def scan_uploaded_solution_batch(
         except httpx.ConnectError as exc:
             raise HTTPException(
                 status_code=503,
-                detail="Uni-MuMER 3B OCR service is unavailable. Start the local OCR service.",
+                detail="Uni-MuMER 3B OCR service is unavailable. Check UNIMUMER_OCR_URL and service status.",
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(

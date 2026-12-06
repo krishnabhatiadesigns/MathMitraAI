@@ -117,6 +117,14 @@ processed in memory. Start the service in a separate terminal before using
 OCR. See the [Colab OCR benchmark](ml/colab_unimumer_ocr_benchmark.ipynb) for
 the reproducible held-out evaluation.
 
+For a demo using Colab instead of a GPU server, open and run
+[`ml/colab_unimumer_ocr_api.ipynb`](ml/colab_unimumer_ocr_api.ipynb) with a GPU
+runtime. Set its temporary HTTPS URL as `UNIMUMER_OCR_URL` and its generated
+key as `UNIMUMER_OCR_API_KEY` in the backend host's environment. Keep the
+runtime connected; its URL changes after restart and Colab may disconnect.
+The frontend must call the MathMitra backend, not the Colab tunnel directly.
+This setup is for demos, not always-on production use.
+
 Run backend tests from the workspace root:
 
 ```powershell
