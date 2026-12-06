@@ -1231,7 +1231,7 @@ def tutor_explain(
                 else "Use clear and appropriately rigorous language."
             )
             completion = Groq(api_key=api_key).chat.completions.create(
-                model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+                model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
                 temperature=0.2,
                 timeout=20.0,
                 messages=[
@@ -2698,7 +2698,7 @@ def build_line_analyses(
             from groq import Groq
 
             completion = Groq(api_key=api_key).chat.completions.create(
-                model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+                model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
                 temperature=0.1,
                 timeout=20.0,
                 response_format={"type": "json_object"},

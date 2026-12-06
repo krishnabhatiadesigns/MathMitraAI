@@ -70,7 +70,7 @@ small public-data result are documented in
 
 - `GROQ_API_KEY`: optional; absent credentials use the reviewed offline tutor
   fallback.
-- `GROQ_MODEL`: optional; defaults to `llama-3.1-8b-instant`.
+- `GROQ_MODEL`: optional; defaults to `openai/gpt-oss-20b`.
 - `APIFY_API_TOKEN`: optional for YouTube search; unavailable search data is
   intentionally not represented as a verified video.
 - `MATHMITRA_SECRET_KEY`: development fallback is local-only. Set a unique
