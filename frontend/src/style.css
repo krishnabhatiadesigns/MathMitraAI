@@ -265,6 +265,7 @@ h2 { margin: 0; font-size: 29px; letter-spacing: -1.2px; }
 .ocr-upload { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 22px; }
 .ocr-upload label { color: #65766f; font-size: 11px; font-weight: 700; }
 .ocr-upload input { min-height: 42px; max-width: 100%; border: 1px solid #dee7e1; border-radius: 9px; padding: 7px; background: #fbfcfb; font-size: 11px; }
+.ocr-topic-select { min-height: 40px; width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--panel-bg); color: var(--ink); }
 .ocr-upload p { margin: 0; color: #83918c; font-size: 10px; }
 .ocr-result { padding: 22px; }
 .ocr-result p { margin: 12px 0 8px; color: #40584f; font-size: 13px; }
@@ -360,9 +361,6 @@ h2 { margin: 0; font-size: 29px; letter-spacing: -1.2px; }
 .solution-challenge { display: grid; gap: 8px; margin-top: 12px; }
 .solution-challenge label { display: grid; gap: 6px; }
 .solution-challenge input { min-height: 38px; border: 1px solid #dee7e1; border-radius: 7px; padding: 8px; }
-.ocr-adjustments { width: 100%; display: grid; gap: 8px; }
-.ocr-adjustments label { width: 100%; }
-.ocr-adjustments input, .ocr-adjustments select { width: 100%; min-height: 38px; }
 .student-detail-panel, .intervention-list { border-top: 1px solid #e6ece7; padding-top: 12px; }
 .student-detail-panel p { color: #64766f; font-size: 12px; }
 .intervention-list article { display: grid; grid-template-columns: 1fr 1fr 2fr minmax(120px, 0.5fr); align-items: center; gap: 10px; border: 1px solid #e1e9e3; border-radius: 8px; padding: 10px; }
@@ -452,8 +450,9 @@ h1 span { color: var(--teal); }
 .workspace-page { background: var(--page-bg); }
 .workspace-header { border-color: var(--line); }
 .workspace-card, .account-panel, .assessment-card, .tutor-input-card, .tutor-answer-card, .ocr-upload, .ocr-result { border-color: var(--line); border-radius: 18px; background: var(--panel-bg); }
-.language-toggle { position: fixed; z-index: 51; left: 18px; bottom: 18px; border: 1px solid var(--line); border-radius: 99px; padding: 9px 14px; background: var(--panel-bg); color: var(--ink); box-shadow: 0 8px 24px #1a18401a; font: 700 12px "Hind", sans-serif; cursor: pointer; }
+.language-toggle { position: fixed; z-index: 51; top: 14px; right: 18px; border: 1px solid var(--line); border-radius: 99px; padding: 9px 14px; background: var(--panel-bg); color: var(--ink); box-shadow: 0 8px 24px #1a18401a; font: 700 12px "Hind", sans-serif; cursor: pointer; }
 .language-toggle:hover { border-color: var(--teal); color: var(--teal); }
+.topbar, .workspace-header { padding-right: 96px; }
 .theme-toggle { border-color: var(--line); color: var(--ink); }
 .available-topics { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 22px; }
 .available-topics h2 { margin: 0; }
@@ -579,7 +578,7 @@ h1 span { color: var(--teal); }
   .feature-card-copy { font-size: 10px; }
   .feature-card-link { font-size: 9px; }
   .feature-hub { padding: 18px; }
-  .language-toggle { left: 12px; bottom: 12px; }
+  .language-toggle { top: 10px; right: 12px; }
   .topic-mode-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .topic-mode-actions button { min-width: 0; }
   .topic-video-heading { align-items: flex-start; }
@@ -593,6 +592,7 @@ h1 span { color: var(--teal); }
   .assessment-result { padding: 24px; }
   .score-ring { position: static; margin: 14px 0 10px; }
   .workspace-header { align-items: flex-start; flex-direction: column; justify-content: center; gap: 10px; padding: 12px 0; }
+  .topbar, .workspace-header { padding-right: 82px; }
   .workspace-header nav { gap: 12px; }
   .workspace-actions, .workspace-form { align-items: stretch; flex-direction: column; }
   .workspace-actions button, .workspace-form button { width: 100%; }

@@ -106,6 +106,15 @@ describe("MathMitra application shell", () => {
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/curriculum/concepts");
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/demo/student");
     });
+    expect(screen.queryByLabelText("Solution photo, screenshot or PDF")).not.toBeInTheDocument();
+    expect(screen.getByText("Choose a math topic to enable the working upload.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Topic to analyze"), {
+      target: { value: "adding-unlike-fractions" },
+    });
+    expect(screen.getByLabelText("Solution photo, screenshot or PDF")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Rotation")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Brightness/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Trim edges/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     fireEvent.click(screen.getByRole("button", { name: "Register" }));
     const accountType = screen.getByLabelText("Account type");

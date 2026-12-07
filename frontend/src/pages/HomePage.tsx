@@ -271,9 +271,7 @@ export default function HomePage() {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [solutionAnalysisId, setSolutionAnalysisId] = useState("");
   const [solutionChallenge, setSolutionChallenge] = useState("");
-  const [ocrRotation, setOcrRotation] = useState(0);
-  const [ocrBrightness, setOcrBrightness] = useState(100);
-  const [ocrCrop, setOcrCrop] = useState(0);
+  const [ocrTopic, setOcrTopic] = useState("");
   const registrationProfiles = profiles.filter(
     (profile) => profile.status === "prototype",
   );
@@ -675,60 +673,11 @@ export default function HomePage() {
     }
   }
 
-  async function prepareOcrImage(file: File): Promise<File> {
-    if (file.type === "application/pdf") {
-      return file;
-    }
-    const bitmap = await createImageBitmap(file);
-    const normalizedRotation = ((ocrRotation % 360) + 360) % 360;
-    const swap = normalizedRotation === 90 || normalizedRotation === 270;
-    const canvas = document.createElement("canvas");
-    canvas.width = swap ? bitmap.height : bitmap.width;
-    canvas.height = swap ? bitmap.width : bitmap.height;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      bitmap.close();
-      return file;
-    }
-    context.translate(canvas.width / 2, canvas.height / 2);
-    context.rotate((normalizedRotation * Math.PI) / 180);
-    context.filter = `brightness(${ocrBrightness}%)`;
-    context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
-    bitmap.close();
-
-    if (ocrCrop > 0) {
-      const cropCanvas = document.createElement("canvas");
-      const cropRatio = ocrCrop / 100;
-      const sourceWidth = canvas.width * (1 - cropRatio);
-      const sourceHeight = canvas.height * (1 - cropRatio);
-      cropCanvas.width = Math.max(1, Math.round(sourceWidth));
-      cropCanvas.height = Math.max(1, Math.round(sourceHeight));
-      const cropContext = cropCanvas.getContext("2d");
-      if (!cropContext) return file;
-      cropContext.drawImage(
-        canvas,
-        canvas.width * cropRatio / 2,
-        canvas.height * cropRatio / 2,
-        sourceWidth,
-        sourceHeight,
-        0,
-        0,
-        cropCanvas.width,
-        cropCanvas.height,
-      );
-      const blob = await new Promise<Blob | null>((resolve) =>
-        cropCanvas.toBlob(resolve, "image/jpeg", 0.92),
-      );
-      return blob ? new File([blob], file.name, { type: "image/jpeg" }) : file;
-    }
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.92),
-    );
-    return blob ? new File([blob], file.name, { type: "image/jpeg" }) : file;
-  }
-
   async function checkSolutionImage() {
+    if (!ocrTopic) {
+      setOcrNotice("Choose a topic before uploading your working.");
+      return;
+    }
     if (!authToken) {
       setOcrNotice("Sign in before uploading a solution image.");
       return;
@@ -752,14 +701,13 @@ export default function HomePage() {
       if (pdfFiles.length === 1 && selectedFiles.length > 1) {
         throw new Error("Upload a PDF by itself, or upload image pages without a PDF.");
       }
-      const preparedFiles = await Promise.all(selectedFiles.map((file) => prepareOcrImage(file)));
-      preparedFiles.forEach((file) => formData.append("files", file));
+      selectedFiles.forEach((file) => formData.append("files", file));
       const endpoint = selectedFiles.length > 1
         ? "/api/v1/ocr/scan-batch"
         : "/api/v1/ocr/scan";
       if (selectedFiles.length === 1) {
         formData.delete("files");
-        formData.append("file", preparedFiles[0]);
+        formData.append("file", selectedFiles[0]);
       }
       const response = await fetch(endpoint, {
         method: "POST",
@@ -789,6 +737,10 @@ export default function HomePage() {
   }
 
   async function verifySolutionSteps() {
+    if (!ocrTopic) {
+      setOcrNotice("Choose a topic before verifying solution steps.");
+      return;
+    }
     if (!authToken) {
       setOcrNotice("Sign in before verifying solution steps.");
       return;
@@ -819,7 +771,7 @@ export default function HomePage() {
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          topic: "adding-unlike-fractions",
+          topic: ocrTopic,
           lines: ocrLines,
         }),
       });
@@ -1498,62 +1450,73 @@ export default function HomePage() {
         </div>
         <div className="ocr-grid">
           <div className="ocr-upload">
-            <label htmlFor="solution-image">Solution photo, screenshot or PDF</label>
-            <input
-              id="solution-image"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
-              multiple
-              onChange={(event) => {
-                const files = Array.from(event.target.files ?? []);
-                setOcrFiles(files);
-                setOcrFile(files[0] ?? null);
-              }}
-            />
-            <p>JPEG, PNG, WebP or PDF · PDF: up to 10 pages and 20 MB · images: up to 10 MB each</p>
-            <div className="ocr-adjustments" aria-label="Image adjustments">
-              <label>
-                Rotation
-                <select value={ocrRotation} onChange={(event) => setOcrRotation(Number(event.target.value))}>
-                  <option value={0}>0 degrees</option>
-                  <option value={90}>Rotate 90 degrees</option>
-                  <option value={180}>Rotate 180 degrees</option>
-                  <option value={270}>Rotate 270 degrees</option>
-                </select>
-              </label>
-              <label>
-                Brightness: {ocrBrightness}%
-                <input type="range" min="60" max="140" value={ocrBrightness} onChange={(event) => setOcrBrightness(Number(event.target.value))} />
-              </label>
-              <label>
-                Trim edges: {ocrCrop}%
-                <input type="range" min="0" max="20" value={ocrCrop} onChange={(event) => setOcrCrop(Number(event.target.value))} />
-              </label>
-            </div>
-            <button
-              className="primary-link tutor-button"
-              type="button"
-              onClick={() => void checkSolutionImage()}
+            <label htmlFor="solution-topic">Topic to analyze</label>
+            <select
+              className="ocr-topic-select"
+              id="solution-topic"
+              value={ocrTopic}
               disabled={ocrLoading}
+              onChange={(event) => {
+                setOcrTopic(event.target.value);
+                setOcrFile(null);
+                setOcrFiles([]);
+                setOcrLines([]);
+                setVerifiedLines([]);
+                setSolutionLineAnalyses([]);
+                setSolutionAnalysisId("");
+                setSolutionChallenge("");
+                setOcrNotice("");
+              }}
             >
-              {ocrLoading ? "Scanning..." : "Scan solution"}
-            </button>
-            {ocrLines.length > 0 && (
-              <button
-                className="reset-button"
-                type="button"
-                onClick={() => void verifySolutionSteps()}
-                disabled={ocrLoading}
-              >
-                Verify confirmed steps
-              </button>
+              <option value="">Choose a topic before uploading</option>
+              {concepts.map((concept) => (
+                <option key={concept.id} value={concept.id}>{concept.name}</option>
+              ))}
+            </select>
+            {ocrTopic ? (
+              <>
+                <label htmlFor="solution-image">Solution photo, screenshot or PDF</label>
+                <input
+                  key={ocrTopic}
+                  id="solution-image"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  multiple
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? []);
+                    setOcrFiles(files);
+                    setOcrFile(files[0] ?? null);
+                  }}
+                />
+                <p>JPEG, PNG, WebP or PDF · PDF: up to 10 pages and 20 MB · images: up to 10 MB each</p>
+                <button
+                  className="primary-link tutor-button"
+                  type="button"
+                  onClick={() => void checkSolutionImage()}
+                  disabled={ocrLoading}
+                >
+                  {ocrLoading ? "Scanning..." : "Scan solution"}
+                </button>
+                {ocrLines.length > 0 && (
+                  <button
+                    className="reset-button"
+                    type="button"
+                    onClick={() => void verifySolutionSteps()}
+                    disabled={ocrLoading}
+                  >
+                    Verify confirmed steps
+                  </button>
+                )}
+              </>
+            ) : (
+              <p role="status">Choose a math topic to enable the working upload.</p>
             )}
           </div>
           <div className="ocr-result">
             {ocrLines.length === 0 ? (
               <div className="tutor-empty">
                 <span aria-hidden="true">Aa</span>
-                <p>{ocrNotice || "Upload a solution image to begin."}</p>
+                <p>{ocrNotice || (ocrTopic ? "Upload a solution image to begin." : "Choose a topic before uploading your working.")}</p>
               </div>
             ) : (
               <div className="ocr-lines">
