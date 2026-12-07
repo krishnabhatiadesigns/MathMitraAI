@@ -15,6 +15,26 @@ describe("MathMitra application shell", () => {
     render(<App />);
     expect(screen.getByRole("link", { name: "Skip to main content" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Switch to .* theme/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch language to Hindi" })).toHaveTextContent("हिंदी");
+    expect(screen.getByRole("heading", { name: "Everything you need to make math click" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Adaptive practice/ })).toHaveAttribute("href", "#assessment");
+    expect(screen.getByRole("link", { name: /AI math tutor/ })).toHaveAttribute("href", "#tutor");
+    expect(screen.getByRole("link", { name: /Check your working/ })).toHaveAttribute("href", "#solution-check");
+    expect(screen.getByRole("link", { name: /Progress & test scores/ })).toHaveAttribute("href", "/scores");
+    expect(screen.getByRole("link", { name: /Your Bug Bank/ })).toHaveAttribute("href", "/bug-bank");
+    expect(screen.getByRole("link", { name: /Teacher workspace/ })).toHaveAttribute("href", "/teacher");
+  });
+
+  it("switches the homepage language and remembers the selection", () => {
+    window.history.pushState({}, "", "/");
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch language to Hindi" }));
+
+    expect(screen.getByRole("heading", { name: "गणित सीखने के लिए सब कुछ एक जगह" })).toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute("lang", "hi");
+    expect(localStorage.getItem("mathmitra_language")).toBe("hi");
+    expect(screen.getByRole("button", { name: "Switch language to English" })).toHaveTextContent("English");
   });
 
   it("resets demo progress and confirms saved records are retained", async () => {

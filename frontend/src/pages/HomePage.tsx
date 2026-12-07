@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { useLanguage } from "../LanguageContext";
 
 type CurriculumProfile = {
   id: string;
@@ -204,6 +205,8 @@ const EDUCATIONAL_LEVEL_LABELS: Record<string, string> = {
 };
 
 export default function HomePage() {
+  const { language } = useLanguage();
+  const isHindi = language === "hi";
   const [profiles, setProfiles] = useState<CurriculumProfile[]>([]);
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [apiStatus, setApiStatus] = useState<"loading" | "connected" | "offline">(
@@ -876,12 +879,10 @@ export default function HomePage() {
           <span>MathMitra</span>
         </a>
         <nav className="app-nav" aria-label="Main navigation">
-          <Link to="/learn">Learning paths</Link>
-          <Link to="/curriculum">My curriculum</Link>
-          <Link to="/scores">My Test Scores</Link>
-          <Link to="/bug-bank">My Bug Bank</Link>
-          <Link to="/learn#revision-center">Revision Centre</Link>
-          <Link to="/teacher">Teacher workspace</Link>
+          <a href="#features">{isHindi ? "सुविधाएँ" : "Explore"}</a>
+          <Link to="/learn">{isHindi ? "सीखें" : "Learning paths"}</Link>
+          <Link to="/curriculum">{isHindi ? "पाठ्यक्रम" : "Curriculum"}</Link>
+          <Link to="/teacher">{isHindi ? "शिक्षकों के लिए" : "For teachers"}</Link>
         </nav>
         <div className="topbar-actions">
           <span className={`api-badge api-${apiStatus}`} role="status">
@@ -909,28 +910,99 @@ export default function HomePage() {
       </header>
 
       <section className="hero">
-        <p className="eyebrow">A mathematics mentor for every learner</p>
-        <h1>Understand the why.<br /><span>Grow with every step.</span></h1>
-        <p className="hero-copy">
-          MathMitra is being built to help learners find the concepts behind
-          their answers and practise what they need next.
+        <p className="eyebrow">
+          {isHindi ? "हर विद्यार्थी के लिए गणित का साथी" : "A mathematics mentor for every learner"}
         </p>
-        <a className="primary-link" href="#curricula">
-          Explore curriculum profiles <span aria-hidden="true">↓</span>
+        <h1>
+          {isHindi
+            ? <>गणित को समझें।<br /><span>हर कदम आगे बढ़ें।</span></>
+            : <>Understand the why.<br /><span>Grow with every step.</span></>}
+        </h1>
+        <p className="hero-copy">
+          {isHindi
+            ? "अपनी गति से अभ्यास करें, चरण-दर-चरण मदद पाएँ, हल जाँचें और जानें कि आगे किस पर ध्यान देना है।"
+            : "Practise at your pace, get step-by-step math help, check your working, and discover what to focus on next — all in one place."}
+        </p>
+        <a className="primary-link" href="#features">
+          {isHindi ? "सभी सुविधाएँ देखें" : "Explore all features"} <span aria-hidden="true">↓</span>
         </a>
         <div className="hero-art" aria-hidden="true">
-          <div className="orbit orbit-one" />
-          <div className="orbit orbit-two" />
-          <span className="math-symbol symbol-plus">+</span>
-          <span className="math-symbol symbol-equals">=</span>
-          <span className="math-symbol symbol-pi">π</span>
-          <span className="math-symbol symbol-root">√</span>
-          <div className="concept-card">
-            <span className="concept-label">LEARNING STARTS WITH</span>
-            <strong>Curiosity</strong>
-            <span className="concept-equation">2x + 4 = 10</span>
-            <span className="concept-caption">One idea at a time</span>
+          <div className="math-cube-scene">
+            <div className="math-cube">
+              <span className="math-cube-face">π</span>
+              <span className="math-cube-face">∑</span>
+              <span className="math-cube-face">√</span>
+              <span className="math-cube-face">x²</span>
+              <span className="math-cube-face">∫</span>
+              <span className="math-cube-face">∞</span>
+            </div>
           </div>
+        </div>
+      </section>
+
+      <section className="feature-hub" id="features" aria-labelledby="feature-hub-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">{isHindi ? "आपके सीखने के उपकरण" : "Your learning toolkit"}</p>
+            <h2 id="feature-hub-title">
+              {isHindi ? "गणित सीखने के लिए सब कुछ एक जगह" : "Everything you need to make math click"}
+            </h2>
+          </div>
+          <p>
+            {isHindi
+              ? "जहाँ मदद चाहिए, वहीं से शुरू करें। हर टूल बस एक क्लिक दूर है।"
+              : "Pick up where you need help. Every tool is one click away."}
+          </p>
+        </div>
+        <div className="feature-grid">
+          <a className="feature-card feature-card-practice" href="#assessment">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">∑</span><span className="feature-number">01</span></span>
+            <span className="feature-card-title">{isHindi ? "अनुकूल अभ्यास" : "Adaptive practice"}</span>
+            <span className="feature-card-copy">{isHindi ? "अपने विषय के अनुसार सवाल हल करें और धीरे-धीरे महारत पाएँ।" : "Try questions matched to your topic and build mastery step by step."}</span>
+            <span className="feature-card-link">{isHindi ? "सवाल आज़माएँ" : "Try a question"} <span aria-hidden="true">↗</span></span>
+          </a>
+          <a className="feature-card feature-card-tutor" href="#tutor">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">✳</span><span className="feature-number">02</span></span>
+            <span className="feature-card-title">{isHindi ? "AI गणित ट्यूटर" : "AI math tutor"}</span>
+            <span className="feature-card-copy">{isHindi ? "अटकने पर संकेत, अवधारणा की मदद या हल का चरण माँगें।" : "Ask for a nudge, a concept hint, or a worked step when you get stuck."}</span>
+            <span className="feature-card-link">{isHindi ? "मदद माँगें" : "Ask for help"} <span aria-hidden="true">↗</span></span>
+          </a>
+          <a className="feature-card feature-card-check" href="#solution-check">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">✓</span><span className="feature-number">03</span></span>
+            <span className="feature-card-title">{isHindi ? "अपना हल जाँचें" : "Check your working"}</span>
+            <span className="feature-card-copy">{isHindi ? "हल की तस्वीर अपलोड करें और हर चरण की जाँच करें।" : "Upload a solution to review its transcription and verify each step."}</span>
+            <span className="feature-card-link">{isHindi ? "हल जाँचें" : "Explore solution check"} <span aria-hidden="true">↗</span></span>
+          </a>
+          <Link className="feature-card feature-card-curriculum" to="/curriculum">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">▤</span><span className="feature-number">04</span></span>
+            <span className="feature-card-title">{isHindi ? "आपका पाठ्यक्रम" : "Your curriculum"}</span>
+            <span className="feature-card-copy">{isHindi ? "अपनी कक्षा चुनें और सीखने की सामग्री देखें।" : "Choose your class and follow learning content organised for your pathway."}</span>
+            <span className="feature-card-link">{isHindi ? "पाठ्यक्रम देखें" : "Explore curriculum"} <span aria-hidden="true">↗</span></span>
+          </Link>
+          <Link className="feature-card feature-card-learn" to="/learn">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">⌘</span><span className="feature-number">05</span></span>
+            <span className="feature-card-title">{isHindi ? "सीखने के रास्ते" : "Learning paths"}</span>
+            <span className="feature-card-copy">{isHindi ? "अवधारणाएँ खोजें, उनके संबंध समझें और अगला पाठ चुनें।" : "Explore concepts, see how ideas connect, and find your next lesson."}</span>
+            <span className="feature-card-link">{isHindi ? "सीखना शुरू करें" : "Open learning paths"} <span aria-hidden="true">↗</span></span>
+          </Link>
+          <Link className="feature-card feature-card-progress" to="/scores">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">↗</span><span className="feature-number">06</span></span>
+            <span className="feature-card-title">{isHindi ? "प्रगति और टेस्ट स्कोर" : "Progress & test scores"}</span>
+            <span className="feature-card-copy">{isHindi ? "अपने परिणाम देखें और जानें कि किन विषयों में सुधार हुआ है।" : "Review assessment results and see which topics are getting stronger."}</span>
+            <span className="feature-card-link">{isHindi ? "स्कोर देखें" : "View your scores"} <span aria-hidden="true">↗</span></span>
+          </Link>
+          <Link className="feature-card feature-card-bugs" to="/bug-bank">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">⌁</span><span className="feature-number">07</span></span>
+            <span className="feature-card-title">{isHindi ? "आपका बग बैंक" : "Your Bug Bank"}</span>
+            <span className="feature-card-copy">{isHindi ? "बार-बार होने वाली गलतियाँ दोहराएँ और उन पर अभ्यास करें।" : "Revisit recurring mistakes and turn them into focused practice."}</span>
+            <span className="feature-card-link">{isHindi ? "गलतियाँ देखें" : "Review mistakes"} <span aria-hidden="true">↗</span></span>
+          </Link>
+          <Link className="feature-card feature-card-teacher" to="/teacher">
+            <span className="feature-card-top"><span className="feature-icon" aria-hidden="true">◎</span><span className="feature-number">08</span></span>
+            <span className="feature-card-title">{isHindi ? "शिक्षक कार्यक्षेत्र" : "Teacher workspace"}</span>
+            <span className="feature-card-copy">{isHindi ? "कक्षा की प्रगति देखें, सीखने की कमियाँ पहचानें और आगे की योजना बनाएँ।" : "See class progress, identify common gaps, and plan next steps."}</span>
+            <span className="feature-card-link">{isHindi ? "शिक्षक टूल खोलें" : "Open teacher tools"} <span aria-hidden="true">↗</span></span>
+          </Link>
         </div>
       </section>
 
