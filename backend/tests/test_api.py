@@ -18,6 +18,7 @@ from backend.app.models import (
     BugBankEntry,
     BugBankOccurrence,
     MisconceptionPrediction,
+    SolutionAnalysis,
     TutorSession,
 )
 import backend.app.main as main_module
@@ -411,7 +412,7 @@ def test_assessment_results_require_owner_capability() -> None:
     assert response.status_code == 401
 
 
-def test_diagnostics_and_ocr_require_authentication() -> None:
+def test_diagnostics_require_authentication_but_guest_ocr_validates_upload() -> None:
     diagnostic = client.post(
         "/api/v1/diagnostics/predict",
         json={
@@ -428,7 +429,7 @@ def test_diagnostics_and_ocr_require_authentication() -> None:
         files={"file": ("solution.png", b"not-image", "image/png")},
     )
     assert diagnostic.status_code == 401
-    assert ocr.status_code == 401
+    assert ocr.status_code == 422
 
 
 def test_production_secret_must_be_configured(monkeypatch) -> None:
@@ -1756,6 +1757,64 @@ def test_ocr_scan_returns_per_line_transcription_and_bbox(monkeypatch) -> None:
     assert line["confirmed"] is False
     assert line["bbox"]["width"] > 0
     assert line["bbox"]["height"] > 0
+
+
+def test_demo_solution_upload_and_analysis_work_without_sign_in(monkeypatch) -> None:
+    image = np.full((300, 800, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "x+1", (150, 150), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 6)
+    encoded, buffer = cv2.imencode(".png", image)
+    assert encoded
+
+    class FakeOCRProvider:
+        def recognize_line(self, line_image: np.ndarray) -> tuple[str, float]:
+            assert line_image.size > 0
+            return "x+1", 0.91
+
+    monkeypatch.setattr(
+        main_module, "get_ocr_provider", lambda: FakeOCRProvider()
+    )
+    scan = client.post(
+        "/api/v1/ocr/scan",
+        files={"file": ("working.png", buffer.tobytes(), "image/png")},
+    )
+    assert scan.status_code == 200
+    lines = scan.json()["lines"]
+    lines[0]["confirmed"] = True
+
+    verification = client.post("/api/v1/steps/verify", json={"lines": lines})
+    assert verification.status_code == 200
+
+    topic = f"guest-demo-{uuid4()}"
+    analysis = client.post(
+        "/api/v1/solutions/analyze",
+        json={"topic": topic, "lines": lines},
+    )
+    assert analysis.status_code == 200
+    assert analysis.json()["analysis_id"] is None
+
+    with SessionLocal() as db:
+        assert db.query(SolutionAnalysis).filter_by(topic=topic).count() == 0
+
+
+def test_guest_tutor_session_is_not_persisted(monkeypatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    topic = f"guest-question-{uuid4()}"
+    response = client.post(
+        "/api/v1/tutor/session",
+        json={
+            "topic": topic,
+            "message": "A garden is 4 m by 6 m. What is its area?",
+            "student_response": "24 square metres",
+            "student_work": "4 times 6",
+            "confidence_before": 4,
+            "hint_level": "nudge",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["session_id"] is None
+    with SessionLocal() as db:
+        assert db.query(TutorSession).filter_by(topic=topic).count() == 0
 
 
 def test_assessment_working_upload_is_corrected_retained_and_private(monkeypatch) -> None:

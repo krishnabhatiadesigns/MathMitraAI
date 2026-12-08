@@ -11,6 +11,77 @@ afterEach(() => {
 });
 
 describe("LearningPage repeated-mistake alert", () => {
+  it("supports guest question and working uploads with stateless tutor feedback", async () => {
+    let scanHeaders: HeadersInit | undefined;
+    let tutorHeaders: HeadersInit | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/ocr/scan")) scanHeaders = init?.headers;
+      if (url.endsWith("/tutor/session")) tutorHeaders = init?.headers;
+      let body: unknown = {};
+      if (url.endsWith("/curriculum/concepts")) {
+        body = { concepts: [{ id: "adding-unlike-fractions", name: "Adding fractions" }] };
+      } else if (url.endsWith("/curriculum/graph")) {
+        body = { nodes: [] };
+      } else if (url.endsWith("/ocr/scan")) {
+        body = {
+          lines: [
+            {
+              line_id: "line-1",
+              latex: "What is 4 times 6?",
+              confidence: 0.9,
+              bbox: { x: 0, y: 0, width: 10, height: 10 },
+              confirmed: false,
+            },
+          ],
+          notice: "Confirm the transcription.",
+        };
+      } else if (url.endsWith("/tutor/session")) {
+        body = {
+          answer: "What operation connects the two side lengths?",
+          source: "reviewed_fallback",
+          uncertainty_notice: "Guest demo response.",
+          hint_level: "nudge",
+          session_id: null,
+        };
+      }
+      return { ok: true, json: async () => body } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <MemoryRouter>
+        <LearningPage />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/Demo uploads and tutor hints need no sign-in/),
+    ).toBeInTheDocument();
+    const questionFile = new File(["question"], "question.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("Upload a question image or PDF (optional)"), {
+      target: { files: [questionFile] },
+    });
+    expect(await screen.findByDisplayValue("What is 4 times 6?")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Your answer"), {
+      target: { value: "24" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "4" }));
+    const workingFile = new File(["working"], "working.png", { type: "image/png" });
+    fireEvent.change(
+      screen.getByLabelText("Upload a photo or PDF of your working (optional)"),
+      { target: { files: [workingFile] } },
+    );
+    expect(await screen.findByText(/Working transcription added/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Get a Socratic hint" }));
+    expect(
+      await screen.findByText("What operation connects the two side lengths?"),
+    ).toBeInTheDocument();
+
+    expect(scanHeaders).toEqual({});
+    expect(tutorHeaders).toEqual({ "Content-Type": "application/json" });
+  });
+
   it("shows a repeat alert only after the saved response and lets the student defer it", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

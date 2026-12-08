@@ -102,6 +102,19 @@ describe("MathMitra application shell", () => {
     window.history.pushState({}, "", "/");
     render(<App />);
 
+    fireEvent.click(screen.getByRole("button", { name: "See demo" }));
+    expect(screen.getByRole("button", { name: "Student" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Teacher" }));
+    expect(screen.getByRole("button", { name: "Teacher" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(await screen.findByRole("heading", { name: "Teacher demo" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Student" }));
+
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/curriculum/concepts");
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/demo/student");
@@ -136,8 +149,10 @@ describe("MathMitra application shell", () => {
   });
 
   it("shows question working upload after confidence and uses the answered question topic", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    let scanHeaders: HeadersInit | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/ocr/scan")) scanHeaders = init?.headers;
       const body = url.endsWith("/curriculum/concepts")
         ? {
             concepts: [
@@ -207,6 +222,19 @@ describe("MathMitra application shell", () => {
                         visual: null,
                       },
                     }
+                  : url.endsWith("/ocr/scan")
+                    ? {
+                        lines: [
+                          {
+                            line_id: "line-1",
+                            latex: "1/2 = 2/4",
+                            confidence: 0.9,
+                            bbox: { x: 0, y: 0, width: 10, height: 10 },
+                            confirmed: false,
+                          },
+                        ],
+                        notice: "Confirm the transcription.",
+                      }
                   : {};
       return { ok: true, json: async () => body } as Response;
     });
@@ -214,6 +242,7 @@ describe("MathMitra application shell", () => {
     window.history.pushState({}, "", "/");
     render(<App />);
 
+    fireEvent.click(screen.getByRole("button", { name: "See demo" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start diagnostic" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "2/4" }),
@@ -230,5 +259,12 @@ describe("MathMitra application shell", () => {
       "Equivalent fractions",
     );
     expect(screen.queryByLabelText("Topic to analyze")).not.toBeInTheDocument();
+    const file = new File(["image-bytes"], "working.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("Solution photo, screenshot or PDF"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan solution" }));
+    expect(await screen.findByDisplayValue("1/2 = 2/4")).toBeInTheDocument();
+    expect(scanHeaders).toEqual({});
   });
 });

@@ -639,7 +639,7 @@ class SolutionLineAnalysisResponse(BaseModel):
 
 
 class SolutionAnalysisResponse(BaseModel):
-    analysis_id: str
+    analysis_id: str | None
     first_invalid_line_id: str | None
     status: Literal["valid", "invalid", "unverifiable"]
     explanation: str
@@ -1308,9 +1308,24 @@ def tutor_explain(
 @app.post("/api/v1/tutor/session", response_model=TutorResponse)
 def tutor_session_turn(
     request: TutorSessionRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ) -> TutorResponse:
+    if current_user is None:
+        return tutor_explain(
+            TutorRequest(
+                message=request.message,
+                educational_level="middle",
+                curriculum_profile="in-ncert-cbse",
+                topic=request.topic,
+                student_response=request.student_response,
+                student_work=request.student_work,
+                confidence_before=request.confidence_before,
+                hint_level=request.hint_level,
+            ),
+            current_user=None,
+        )
+
     session = None
     if request.session_id:
         session = (
@@ -2242,7 +2257,7 @@ def require_assessment_owner(
 @app.post("/api/v1/ocr/scan", response_model=OCRScanResponse)
 async def scan_uploaded_solution(
     file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
 ) -> OCRScanResponse:
     if file.content_type == "application/pdf":
         pdf_bytes = await file.read()
@@ -2533,7 +2548,7 @@ def delete_assessment_working_upload(
 @app.post("/api/v1/steps/verify", response_model=StepVerifyResponse)
 def verify_solution_steps(
     request: StepVerifyRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
 ) -> StepVerifyResponse:
     if not request.lines:
         raise HTTPException(status_code=422, detail="At least one solution line is required.")
@@ -2566,7 +2581,7 @@ def verify_solution_steps(
 @app.post("/api/v1/ocr/scan-batch")
 async def scan_uploaded_solution_batch(
     files: list[UploadFile] = File(...),
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
 ) -> dict:
     if len(files) > 10:
         raise HTTPException(status_code=422, detail="Upload at most 10 solution pages.")
@@ -2772,7 +2787,7 @@ def build_line_analyses(
 @app.post("/api/v1/solutions/analyze", response_model=SolutionAnalysisResponse)
 def analyze_confirmed_solution(
     request: SolutionAnalysisRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ) -> SolutionAnalysisResponse:
     if len(request.lines) > 40:
@@ -2833,18 +2848,20 @@ def analyze_confirmed_solution(
         line_results,
     )
 
-    entry = SolutionAnalysis(
-        student_id=current_user.id,
-        topic=request.topic,
-        first_invalid_line_id=first_invalid,
-        status=status,
-        hypotheses=json.dumps(hypotheses),
-    )
-    db.add(entry)
-    db.commit()
-    db.refresh(entry)
+    entry = None
+    if current_user is not None:
+        entry = SolutionAnalysis(
+            student_id=current_user.id,
+            topic=request.topic,
+            first_invalid_line_id=first_invalid,
+            status=status,
+            hypotheses=json.dumps(hypotheses),
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
     return SolutionAnalysisResponse(
-        analysis_id=entry.id,
+        analysis_id=entry.id if entry else None,
         first_invalid_line_id=first_invalid,
         status=status,
         explanation=explanation,

@@ -314,10 +314,6 @@ export default function LearningPage() {
   }
 
   async function scanUploadedQuestion(file: File) {
-    if (!authHeaders().Authorization) {
-      setUploadedQuestionMessage("Sign in to upload and scan a question.");
-      return;
-    }
     setBusy(true);
     setUploadedQuestionMessage("");
     setUploadedQuestionFeedback(null);
@@ -361,10 +357,6 @@ export default function LearningPage() {
   }
 
   async function scanUploadedQuestionWorking(file: File) {
-    if (!authHeaders().Authorization) {
-      setUploadedQuestionMessage("Sign in to scan an image of your working.");
-      return;
-    }
     setBusy(true);
     setUploadedQuestionMessage("");
     setUploadedQuestionFeedback(null);
@@ -811,7 +803,7 @@ export default function LearningPage() {
             id="uploaded-question-file"
             type="file"
             accept="image/jpeg,image/png,image/webp,application/pdf"
-            disabled={busy || !authHeaders().Authorization}
+            disabled={busy}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               if (file) void scanUploadedQuestion(file);
@@ -835,7 +827,9 @@ export default function LearningPage() {
             placeholder="Type or check the scanned question here."
           />
           {!authHeaders().Authorization && (
-            <p role="status">Sign in to scan a question and get tutor feedback.</p>
+            <p role="status">
+              Demo uploads and tutor hints need no sign-in and are not saved to an account.
+            </p>
           )}
           {uploadedQuestion && (
             <>
@@ -901,7 +895,7 @@ export default function LearningPage() {
                 id="uploaded-question-working-file"
                 type="file"
                 accept="image/jpeg,image/png,image/webp,application/pdf"
-                disabled={busy || !authHeaders().Authorization}
+                disabled={busy}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   if (file) void scanUploadedQuestionWorking(file);
@@ -910,7 +904,7 @@ export default function LearningPage() {
               />
               <button
                 type="button"
-                disabled={busy || !authHeaders().Authorization}
+                disabled={busy}
                 onClick={() => void tutorUploadedQuestion()}
               >
                 Get a Socratic hint

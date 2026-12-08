@@ -252,6 +252,7 @@ export default function HomePage() {
   const [selectedTopic, setSelectedTopic] = useState("adding-unlike-fractions");
   const [demoStudent, setDemoStudent] = useState<DemoStudent | null>(null);
   const [demoTeacher, setDemoTeacher] = useState<DemoTeacher | null>(null);
+  const [demoRole, setDemoRole] = useState<"student" | "teacher" | null>(null);
   const [demoNotice, setDemoNotice] = useState("");
   const [demoResetting, setDemoResetting] = useState(false);
   const [teacherDashboard, setTeacherDashboard] =
@@ -277,6 +278,7 @@ export default function HomePage() {
   const selectedRegistrationProfile = registrationProfiles.find(
     (profile) => profile.id === authCurriculumProfileId,
   );
+  const isDemoStudent = demoRole === "student";
 
   useEffect(() => {
     let active = true;
@@ -509,6 +511,31 @@ export default function HomePage() {
     }
   }
 
+  function switchDemoRole(role: "student" | "teacher" | null) {
+    setDemoRole(role);
+    setAssessmentQuestion(null);
+    setAssessmentId("");
+    setAssessmentOwnerToken("");
+    setAssessmentFeedback("");
+    setSelectedAssessmentAnswer("");
+    setAssessmentConfidence(null);
+    setAssessmentResult(null);
+    setOcrFile(null);
+    setOcrFiles([]);
+    setOcrLines([]);
+    setVerifiedLines([]);
+    setSolutionLineAnalyses([]);
+    setSolutionAnalysisId("");
+    setSolutionChallenge("");
+    setOcrNotice("");
+    if (role) {
+      const target = document.getElementById(
+        role === "student" ? "assessment" : "demo",
+      );
+      target?.scrollIntoView?.({ behavior: "smooth" });
+    }
+  }
+
   async function startAssessment() {
     setAssessmentLoading(true);
     setAssessmentFeedback("");
@@ -524,12 +551,13 @@ export default function HomePage() {
     setSolutionChallenge("");
     setOcrNotice("");
     try {
+      const sessionToken = isDemoStudent ? "" : authToken;
       const response = await fetch("/api/v1/assessments/start", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(authToken
-            ? { Authorization: `Bearer ${authToken}` }
+          ...(sessionToken
+            ? { Authorization: `Bearer ${sessionToken}` }
             : {}),
         },
         body: JSON.stringify({ concept_id: selectedTopic }),
@@ -554,12 +582,13 @@ export default function HomePage() {
     if (!assessmentQuestion) return;
     setAssessmentLoading(true);
     try {
+      const sessionToken = isDemoStudent ? "" : authToken;
       const apiResponse = await fetch("/api/v1/assessments/answer", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(authToken
-            ? { Authorization: `Bearer ${authToken}` }
+          ...(sessionToken
+            ? { Authorization: `Bearer ${sessionToken}` }
             : { "X-Assessment-Owner-Token": assessmentOwnerToken }),
         },
         body: JSON.stringify({
@@ -584,8 +613,8 @@ export default function HomePage() {
         const resultsResponse = await fetch(
           `/api/v1/assessments/results/${assessmentId}`,
           {
-            headers: authToken
-              ? { Authorization: `Bearer ${authToken}` }
+            headers: sessionToken
+              ? { Authorization: `Bearer ${sessionToken}` }
               : { "X-Assessment-Owner-Token": assessmentOwnerToken },
           },
         );
@@ -593,10 +622,10 @@ export default function HomePage() {
         setAssessmentResult(
           (await resultsResponse.json()) as AssessmentResult,
         );
-        if (authToken) {
+        if (sessionToken) {
           const dashboardResponse = await fetch(
             "/api/v1/student/dashboard",
-            { headers: { Authorization: `Bearer ${authToken}` } },
+            { headers: { Authorization: `Bearer ${sessionToken}` } },
           );
           if (dashboardResponse.ok) {
             setStudentDashboard(
@@ -701,8 +730,8 @@ export default function HomePage() {
       setOcrNotice("Answer the question and select your confidence before uploading working.");
       return;
     }
-    if (!authToken) {
-      setOcrNotice("Sign in before uploading a solution image.");
+    if (!authToken && !isDemoStudent) {
+      setOcrNotice("Select See demo to upload working without signing in.");
       return;
     }
     if (ocrFiles.length === 0 && !ocrFile) {
@@ -735,7 +764,9 @@ export default function HomePage() {
       }
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: isDemoStudent || !authToken
+          ? {}
+          : { Authorization: `Bearer ${authToken}` },
         body: formData,
       });
       if (!response.ok) {
@@ -769,8 +800,8 @@ export default function HomePage() {
       setOcrNotice("Answer the question and select your confidence before verifying working.");
       return;
     }
-    if (!authToken) {
-      setOcrNotice("Sign in before verifying solution steps.");
+    if (!authToken && !isDemoStudent) {
+      setOcrNotice("Select See demo to verify working without signing in.");
       return;
     }
     setOcrLoading(true);
@@ -779,7 +810,9 @@ export default function HomePage() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
+          ...(isDemoStudent || !authToken
+            ? {}
+            : { Authorization: `Bearer ${authToken}` }),
         },
         body: JSON.stringify({ lines: ocrLines }),
       });
@@ -796,7 +829,9 @@ export default function HomePage() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
+          ...(isDemoStudent || !authToken
+            ? {}
+            : { Authorization: `Bearer ${authToken}` }),
         },
         body: JSON.stringify({
           topic: assessmentQuestion.concept_id,
@@ -805,13 +840,13 @@ export default function HomePage() {
       });
       if (analysisResponse.ok) {
         const analysis = (await analysisResponse.json()) as {
-          analysis_id: string;
+          analysis_id: string | null;
           status: "valid" | "invalid" | "unverifiable";
           explanation: string;
           next_hint: string;
           line_analyses: SolutionLineAnalysis[];
         };
-        setSolutionAnalysisId(analysis.analysis_id);
+        setSolutionAnalysisId(analysis.analysis_id ?? "");
         setSolutionLineAnalyses(analysis.line_analyses);
         setOcrNotice(`${data.notice} ${analysis.explanation} ${analysis.next_hint}`);
       } else {
@@ -865,6 +900,42 @@ export default function HomePage() {
           <Link to="/teacher">{isHindi ? "शिक्षकों के लिए" : "For teachers"}</Link>
         </nav>
         <div className="topbar-actions">
+          <button
+            className="account-button demo-entry-button"
+            type="button"
+            onClick={() => switchDemoRole("student")}
+          >
+            {isHindi ? "डेमो देखें" : "See demo"}
+          </button>
+          {demoRole && (
+            <div
+              className="demo-role-switch"
+              role="group"
+              aria-label={isHindi ? "डेमो भूमिका चुनें" : "Choose demo role"}
+            >
+              <button
+                type="button"
+                aria-pressed={demoRole === "student"}
+                onClick={() => switchDemoRole("student")}
+              >
+                {isHindi ? "विद्यार्थी" : "Student"}
+              </button>
+              <button
+                type="button"
+                aria-pressed={demoRole === "teacher"}
+                onClick={() => switchDemoRole("teacher")}
+              >
+                {isHindi ? "शिक्षक" : "Teacher"}
+              </button>
+              <button
+                className="demo-exit-button"
+                type="button"
+                onClick={() => switchDemoRole(null)}
+              >
+                {isHindi ? "डेमो छोड़ें" : "Exit demo"}
+              </button>
+            </div>
+          )}
           <span className={`api-badge api-${apiStatus}`} role="status">
             <span className="status-dot" />
             {apiStatus === "loading"
@@ -1479,6 +1550,11 @@ export default function HomePage() {
               {concepts.find((concept) => concept.id === assessmentQuestion?.concept_id)?.name
                 ?? assessmentQuestion?.concept_id}
             </p>
+            {!authToken && !isDemoStudent && (
+              <p className="assessment-upload-prompt" role="status">
+                Select See demo at the top to upload working without signing in.
+              </p>
+            )}
             <label htmlFor="solution-image">Solution photo, screenshot or PDF</label>
             <input
               key={assessmentQuestion?.id}
@@ -1486,7 +1562,7 @@ export default function HomePage() {
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf"
               multiple
-              disabled={ocrLoading}
+              disabled={ocrLoading || (!authToken && !isDemoStudent)}
               onChange={(event) => {
                 const files = Array.from(event.target.files ?? []);
                 setOcrFiles(files);
@@ -1504,7 +1580,7 @@ export default function HomePage() {
               className="primary-link tutor-button"
               type="button"
               onClick={() => void checkSolutionImage()}
-              disabled={ocrLoading}
+              disabled={ocrLoading || (!authToken && !isDemoStudent)}
             >
               {ocrLoading ? "Scanning..." : "Scan solution"}
             </button>
@@ -1513,7 +1589,7 @@ export default function HomePage() {
                 className="reset-button"
                 type="button"
                 onClick={() => void verifySolutionSteps()}
-                disabled={ocrLoading}
+                disabled={ocrLoading || (!authToken && !isDemoStudent)}
               >
                 Verify confirmed steps
               </button>
@@ -1865,30 +1941,45 @@ export default function HomePage() {
           <div className="section-heading">
             <div>
               <p className="eyebrow">No-login demonstration</p>
-              <h2>Student and teacher views</h2>
+              <h2>
+                {demoRole
+                  ? `${demoRole === "student" ? "Student" : "Teacher"} demo`
+                  : "Student and teacher views"}
+              </h2>
             </div>
-            <p>All figures below are isolated demonstration data.</p>
+            <p>
+              {demoRole === "student"
+                ? "Try a question and upload working without an account. Demo progress is not saved."
+                : "All figures below are isolated demonstration data."}
+            </p>
           </div>
           <div className="demo-grid">
-            <article>
-              <span className="demo-label">Student demo</span>
-              <h3>{demoStudent.name}</h3>
-              <p>
-                {demoStudent.educational_level} · {demoStudent.curriculum_profile_id}
+            {demoRole === "student" ? (
+              <article>
+                <span className="demo-label">Student demo</span>
+                <h3>{demoStudent.name}</h3>
+                <p>
+                  {demoStudent.educational_level} · {demoStudent.curriculum_profile_id}
+                </p>
+                <strong>{demoStudent.weak_concepts.join(" · ")}</strong>
+              </article>
+            ) : demoRole === "teacher" ? (
+              <article>
+                <span className="demo-label">Teacher demo</span>
+                <h3>{demoTeacher.student_count} sample students</h3>
+                <p>
+                  {demoTeacher.assessments_completed} assessments ·{" "}
+                  {demoTeacher.average_score}% average
+                </p>
+                <strong>
+                  {demoTeacher.common_weak_concepts.join(" · ")}
+                </strong>
+              </article>
+            ) : (
+              <p className="demo-role-prompt">
+                Choose See demo at the top to explore as a student or teacher.
               </p>
-              <strong>{demoStudent.weak_concepts.join(" · ")}</strong>
-            </article>
-            <article>
-              <span className="demo-label">Teacher demo</span>
-              <h3>{demoTeacher.student_count} sample students</h3>
-              <p>
-                {demoTeacher.assessments_completed} assessments ·{" "}
-                {demoTeacher.average_score}% average
-              </p>
-              <strong>
-                {demoTeacher.common_weak_concepts.join(" · ")}
-              </strong>
-            </article>
+            )}
           </div>
           <button className="reset-button demo-reset" type="button" onClick={() => void resetDemo()} disabled={demoResetting}>
             {demoResetting ? "Resetting demo..." : "Reset demo progress"}
