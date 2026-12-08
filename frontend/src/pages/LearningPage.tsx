@@ -26,6 +26,13 @@ type WorkingUpload = {
   lines: OCRLine[];
   confirmed: boolean;
 };
+type UploadedQuestionTutorResponse = {
+  answer: string;
+  source: "groq" | "reviewed_fallback";
+  uncertainty_notice: string;
+  hint_level: "nudge" | "concept_hint" | "worked_step" | "full_solution";
+  session_id: string | null;
+};
 type VerifiedWorkingLine = {
   line_id: string;
   latex: string;
@@ -154,6 +161,15 @@ export default function LearningPage() {
   const [graphNodes, setGraphNodes] = useState<GraphNode[]>([]);
   const [revisionExercises, setRevisionExercises] = useState<RevisionExercise[]>([]);
   const [fractionParts, setFractionParts] = useState(2);
+  const [uploadedQuestion, setUploadedQuestion] = useState("");
+  const [uploadedQuestionConfidence, setUploadedQuestionConfidence] =
+    useState<number | null>(null);
+  const [uploadedQuestionAnswer, setUploadedQuestionAnswer] = useState("");
+  const [uploadedQuestionWork, setUploadedQuestionWork] = useState("");
+  const [uploadedQuestionSessionId, setUploadedQuestionSessionId] = useState("");
+  const [uploadedQuestionFeedback, setUploadedQuestionFeedback] =
+    useState<UploadedQuestionTutorResponse | null>(null);
+  const [uploadedQuestionMessage, setUploadedQuestionMessage] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -292,6 +308,136 @@ export default function LearningPage() {
       setFeedback("");
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "Practice unavailable.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function scanUploadedQuestion(file: File) {
+    if (!authHeaders().Authorization) {
+      setUploadedQuestionMessage("Sign in to upload and scan a question.");
+      return;
+    }
+    setBusy(true);
+    setUploadedQuestionMessage("");
+    setUploadedQuestionFeedback(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/v1/ocr/scan", {
+        method: "POST",
+        headers: authHeaders(),
+        body,
+      });
+      const data = (await response.json()) as {
+        lines?: OCRLine[];
+        detail?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.detail ?? "Unable to scan the uploaded question.");
+      }
+      const transcription = (data.lines ?? [])
+        .map((line) => line.latex.trim())
+        .filter(Boolean)
+        .join("\n");
+      if (!transcription) {
+        throw new Error("No question text was recognized. Try a clearer image or type it below.");
+      }
+      setUploadedQuestion(transcription);
+      setUploadedQuestionConfidence(null);
+      setUploadedQuestionAnswer("");
+      setUploadedQuestionWork("");
+      setUploadedQuestionSessionId("");
+      setUploadedQuestionMessage(
+        "Check and edit the question transcription before continuing.",
+      );
+    } catch (error) {
+      setUploadedQuestionMessage(
+        error instanceof Error ? error.message : "Unable to scan the uploaded question.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function scanUploadedQuestionWorking(file: File) {
+    if (!authHeaders().Authorization) {
+      setUploadedQuestionMessage("Sign in to scan an image of your working.");
+      return;
+    }
+    setBusy(true);
+    setUploadedQuestionMessage("");
+    setUploadedQuestionFeedback(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/v1/ocr/scan", {
+        method: "POST",
+        headers: authHeaders(),
+        body,
+      });
+      const data = (await response.json()) as {
+        lines?: OCRLine[];
+        detail?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.detail ?? "Unable to scan the uploaded working.");
+      }
+      const transcription = (data.lines ?? [])
+        .map((line) => line.latex.trim())
+        .filter(Boolean)
+        .join("\n");
+      if (!transcription) {
+        throw new Error("No working was recognized. Try a clearer image or type your steps below.");
+      }
+      setUploadedQuestionWork((current) =>
+        [current.trim(), transcription].filter(Boolean).join("\n"),
+      );
+      setUploadedQuestionMessage("Working transcription added. Check and edit it before continuing.");
+    } catch (error) {
+      setUploadedQuestionMessage(
+        error instanceof Error ? error.message : "Unable to scan the uploaded working.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function tutorUploadedQuestion() {
+    if (
+      !uploadedQuestion.trim()
+      || uploadedQuestionConfidence === null
+      || !uploadedQuestionAnswer.trim()
+    ) return;
+    setBusy(true);
+    setUploadedQuestionMessage("");
+    try {
+      const response = await fetch("/api/v1/tutor/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          topic: "uploaded-question",
+          message: uploadedQuestion.trim(),
+          student_response: uploadedQuestionAnswer.trim(),
+          student_work: uploadedQuestionWork.trim() || null,
+          confidence_before: uploadedQuestionConfidence,
+          hint_level: "nudge",
+          session_id: uploadedQuestionSessionId || null,
+        }),
+      });
+      const data = (await response.json()) as UploadedQuestionTutorResponse & {
+        detail?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.detail ?? "Unable to get help with this question.");
+      }
+      setUploadedQuestionFeedback(data);
+      setUploadedQuestionSessionId(data.session_id ?? "");
+      setUploadedQuestionMessage("");
+    } catch (error) {
+      setUploadedQuestionMessage(
+        error instanceof Error ? error.message : "Unable to get help with this question.",
+      );
     } finally {
       setBusy(false);
     }
@@ -654,6 +800,133 @@ export default function LearningPage() {
             <option key={concept.id} value={concept.id}>{concept.name}</option>
           ))}
         </select>
+        <section className="uploaded-question-panel" aria-labelledby="uploaded-question-title">
+          <h2 id="uploaded-question-title">Learn from any question</h2>
+          <p>
+            Upload a photo or PDF of a math question, or type it in. This works
+            independently of the selected topic.
+          </p>
+          <label htmlFor="uploaded-question-file">Upload a question image or PDF (optional)</label>
+          <input
+            id="uploaded-question-file"
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            disabled={busy || !authHeaders().Authorization}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              if (file) void scanUploadedQuestion(file);
+              event.currentTarget.value = "";
+            }}
+          />
+          <label htmlFor="uploaded-question-text">Question</label>
+          <textarea
+            id="uploaded-question-text"
+            value={uploadedQuestion}
+            maxLength={4000}
+            onChange={(event) => {
+              setUploadedQuestion(event.target.value);
+              setUploadedQuestionConfidence(null);
+              setUploadedQuestionAnswer("");
+              setUploadedQuestionWork("");
+              setUploadedQuestionFeedback(null);
+              setUploadedQuestionSessionId("");
+              setUploadedQuestionMessage("");
+            }}
+            placeholder="Type or check the scanned question here."
+          />
+          {!authHeaders().Authorization && (
+            <p role="status">Sign in to scan a question and get tutor feedback.</p>
+          )}
+          {uploadedQuestion && (
+            <>
+              <label htmlFor="uploaded-question-answer">Your answer</label>
+              <textarea
+                id="uploaded-question-answer"
+                value={uploadedQuestionAnswer}
+                maxLength={1000}
+                onChange={(event) => {
+                  setUploadedQuestionAnswer(event.target.value);
+                  setUploadedQuestionConfidence(null);
+                  setUploadedQuestionFeedback(null);
+                }}
+                placeholder="Try the question before asking for a hint."
+              />
+              {uploadedQuestionAnswer.trim() && (
+                <>
+                  <p>How confident are you in your answer?</p>
+                  <div
+                    className="confidence-options"
+                    role="group"
+                    aria-label="Confidence for uploaded question answer"
+                  >
+                    {[1, 2, 3, 4, 5].map((value) => (
+                      <button
+                        type="button"
+                        key={value}
+                        className={
+                          uploadedQuestionConfidence === value
+                            ? "confidence-selected"
+                            : ""
+                        }
+                        aria-pressed={uploadedQuestionConfidence === value}
+                        disabled={uploadedQuestionFeedback !== null}
+                        onClick={() => setUploadedQuestionConfidence(value)}
+                      >
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                  <small>1 = guessing · 5 = very sure</small>
+                </>
+              )}
+            </>
+          )}
+          {uploadedQuestionAnswer.trim() && uploadedQuestionConfidence !== null && (
+            <>
+              <label htmlFor="uploaded-question-working">Your working (optional)</label>
+              <textarea
+                id="uploaded-question-working"
+                value={uploadedQuestionWork}
+                maxLength={4000}
+                onChange={(event) => {
+                  setUploadedQuestionWork(event.target.value);
+                  setUploadedQuestionFeedback(null);
+                }}
+                placeholder="Show the steps you used."
+              />
+              <label htmlFor="uploaded-question-working-file">
+                Upload a photo or PDF of your working (optional)
+              </label>
+              <input
+                id="uploaded-question-working-file"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                disabled={busy || !authHeaders().Authorization}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void scanUploadedQuestionWorking(file);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <button
+                type="button"
+                disabled={busy || !authHeaders().Authorization}
+                onClick={() => void tutorUploadedQuestion()}
+              >
+                Get a Socratic hint
+              </button>
+            </>
+          )}
+          {uploadedQuestionMessage && <p role="status">{uploadedQuestionMessage}</p>}
+          {uploadedQuestionFeedback && (
+            <div className="workspace-feedback" role="status">
+              <strong>Tutor hint</strong>
+              <p>{uploadedQuestionFeedback.answer}</p>
+              <small>{uploadedQuestionFeedback.uncertainty_notice}</small>
+              <p>This is guidance, not an automatic correctness score.</p>
+            </div>
+          )}
+        </section>
         {lesson && (
           <section className="dedicated-lesson" aria-labelledby="lesson-title">
             <div className="lesson-heading">
@@ -905,123 +1178,15 @@ export default function LearningPage() {
                   type="button"
                   key={option}
                   className={selectedAnswer === option ? "answer-selected" : ""}
-                  onClick={() => setSelectedAnswer(option)}
+                  onClick={() => {
+                    if (selectedAnswer !== option) setConfidence(null);
+                    setSelectedAnswer(option);
+                  }}
                 >{option}</button>
               ))}
             </div>
             {selectedAnswer && (
               <div className="confidence-check">
-                <label htmlFor="student-working">Show your mathematical working (optional)</label>
-                <textarea
-                  id="student-working"
-                  value={workingText}
-                  maxLength={4000}
-                  onChange={(event) => setWorkingText(event.target.value)}
-                  placeholder="Write the steps you used to solve the problem."
-                />
-                {authHeaders().Authorization ? (
-                  <div className="assessment-working-upload">
-                    <label className="working-upload-consent">
-                      <input
-                        type="checkbox"
-                        checked={uploadConsent}
-                        onChange={(event) => setUploadConsent(event.target.checked)}
-                      />
-                      Store my upload temporarily for OCR and attach it on submission.
-                    </label>
-                    <label htmlFor="student-working-upload">
-                      Upload a photo or PDF of your working (optional)
-                    </label>
-                    <input
-                      id="student-working-upload"
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,application/pdf"
-                      disabled={busy || !uploadConsent}
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        if (file) void uploadWorkingFile(file);
-                        event.currentTarget.value = "";
-                      }}
-                    />
-                    <small>
-                      Your file is stored privately for OCR and added to test history only
-                      when you submit. Delete it if you decide not to submit.
-                    </small>
-                    {workingUpload && (
-                      <div className="ocr-correction-panel">
-                        <strong>{workingUpload.filename}</strong>
-                        {workingUpload.lines.map((line) => (
-                          <label key={line.line_id}>
-                            <span>
-                              {line.line_id} · OCR confidence:{" "}
-                              {line.confidence === null
-                                ? "unknown"
-                                : `${Math.round(line.confidence * 100)}%`}
-                            </span>
-                            <textarea
-                              value={line.latex}
-                              maxLength={1000}
-                              onChange={(event) => {
-                                setWorkingUpload((current) => current && ({
-                                  ...current,
-                                  confirmed: false,
-                                  lines: current.lines.map((item) =>
-                                    item.line_id === line.line_id
-                                      ? { ...item, latex: event.target.value, confirmed: false }
-                                      : item,
-                                  ),
-                                }));
-                                setWorkingVerification(null);
-                              }}
-                            />
-                          </label>
-                        ))}
-                        <div className="workspace-actions">
-                          <button
-                            type="button"
-                            disabled={busy || workingUpload.lines.length === 0}
-                            onClick={() => void confirmWorkingTranscription()}
-                          >
-                            {workingUpload.confirmed
-                              ? "Save corrected transcription"
-                              : "Confirm corrected transcription"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void discardWorkingUpload()}
-                          >
-                            Delete upload
-                          </button>
-                        </div>
-                        {workingVerification && (
-                          <ul
-                            className="working-verification-list"
-                            aria-label="Symbolic working check"
-                          >
-                            {workingVerification.map((line) => (
-                              <li key={line.line_id} className={line.status}>
-                                <strong>
-                                  {line.line_id}: {line.status.replace(/_/g, " ")}
-                                </strong>
-                                <span>{line.message}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-                    {uploadMessage && (
-                      <p className="working-upload-message" role="status">
-                        {uploadMessage}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="working-upload-message">
-                    Sign in to attach and retain a photo or PDF of your working.
-                  </p>
-                )}
                 <p>How sure were you before seeing the result?</p>
                 <div className="confidence-options">
                   {[1, 2, 3, 4, 5].map((value) => (
@@ -1035,17 +1200,137 @@ export default function LearningPage() {
                   ))}
                 </div>
                 <small>1 = guessing · 5 = very sure</small>
-                <button
-                  type="button"
-                  disabled={
-                    busy
-                    || confidence === null
-                    || (workingUpload !== null && !workingUpload.confirmed)
-                  }
-                  onClick={() => void submitAnswer()}
-                >
-                  Submit response
-                </button>
+                {confidence !== null && (
+                  <>
+                    <label htmlFor="student-working">
+                      Show your mathematical working (optional)
+                    </label>
+                    <textarea
+                      id="student-working"
+                      value={workingText}
+                      maxLength={4000}
+                      onChange={(event) => setWorkingText(event.target.value)}
+                      placeholder="Write the steps you used to solve the problem."
+                    />
+                    {authHeaders().Authorization ? (
+                      <div className="assessment-working-upload">
+                        <label className="working-upload-consent">
+                          <input
+                            type="checkbox"
+                            checked={uploadConsent}
+                            onChange={(event) => setUploadConsent(event.target.checked)}
+                          />
+                          Store my upload temporarily for OCR and attach it on submission.
+                        </label>
+                        <label htmlFor="student-working-upload">
+                          Upload a photo or PDF of your working (optional)
+                        </label>
+                        <input
+                          id="student-working-upload"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          disabled={busy || !uploadConsent}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            if (file) void uploadWorkingFile(file);
+                            event.currentTarget.value = "";
+                          }}
+                        />
+                        <small>
+                          Your file is stored privately for OCR and added to test history only
+                          when you submit. Delete it if you decide not to submit.
+                        </small>
+                        {workingUpload && (
+                          <div className="ocr-correction-panel">
+                            <strong>{workingUpload.filename}</strong>
+                            {workingUpload.lines.map((line) => (
+                              <label key={line.line_id}>
+                                <span>
+                                  {line.line_id} · OCR confidence:{" "}
+                                  {line.confidence === null
+                                    ? "unknown"
+                                    : `${Math.round(line.confidence * 100)}%`}
+                                </span>
+                                <textarea
+                                  value={line.latex}
+                                  maxLength={1000}
+                                  onChange={(event) => {
+                                    setWorkingUpload((current) => current && ({
+                                      ...current,
+                                      confirmed: false,
+                                      lines: current.lines.map((item) =>
+                                        item.line_id === line.line_id
+                                          ? {
+                                              ...item,
+                                              latex: event.target.value,
+                                              confirmed: false,
+                                            }
+                                          : item,
+                                      ),
+                                    }));
+                                    setWorkingVerification(null);
+                                  }}
+                                />
+                              </label>
+                            ))}
+                            <div className="workspace-actions">
+                              <button
+                                type="button"
+                                disabled={busy || workingUpload.lines.length === 0}
+                                onClick={() => void confirmWorkingTranscription()}
+                              >
+                                {workingUpload.confirmed
+                                  ? "Save corrected transcription"
+                                  : "Confirm corrected transcription"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void discardWorkingUpload()}
+                              >
+                                Delete upload
+                              </button>
+                            </div>
+                            {workingVerification && (
+                              <ul
+                                className="working-verification-list"
+                                aria-label="Symbolic working check"
+                              >
+                                {workingVerification.map((line) => (
+                                  <li key={line.line_id} className={line.status}>
+                                    <strong>
+                                      {line.line_id}: {line.status.replace(/_/g, " ")}
+                                    </strong>
+                                    <span>{line.message}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                        {uploadMessage && (
+                          <p className="working-upload-message" role="status">
+                            {uploadMessage}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="working-upload-message">
+                        Sign in to attach and retain a photo or PDF of your working.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        busy
+                        || (workingUpload !== null && !workingUpload.confirmed)
+                      }
+                      onClick={() => void submitAnswer()}
+                    >
+                      Submit response
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </section>

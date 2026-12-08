@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 import httpx
 import io
+import json
 from uuid import uuid4
 import cv2
 import fitz
@@ -17,6 +18,7 @@ from backend.app.models import (
     BugBankEntry,
     BugBankOccurrence,
     MisconceptionPrediction,
+    TutorSession,
 )
 import backend.app.main as main_module
 from backend.app.main import app, load_questions, verify_question_answer
@@ -2364,6 +2366,34 @@ def test_persistent_tutor_session_returns_checked_hint() -> None:
     )
     assert continued.status_code == 200
     assert continued.json()["session_id"] == data["session_id"]
+
+
+def test_uploaded_question_tutor_session_records_confidence_and_work(monkeypatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    headers = create_auth_headers(f"uploaded-question-{uuid4()}@example.test")
+    response = client.post(
+        "/api/v1/tutor/session",
+        headers=headers,
+        json={
+            "topic": "uploaded-question",
+            "message": "A garden is 4 m by 6 m. What is its area?",
+            "student_response": "24 square metres",
+            "student_work": "4 times 6",
+            "confidence_before": 4,
+            "hint_level": "nudge",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["session_id"]
+    assert "general-question fallback" in response.json()["uncertainty_notice"]
+
+    with SessionLocal() as db:
+        session = db.get(TutorSession, response.json()["session_id"])
+        turns = json.loads(session.history)
+    student_turn = turns[0]
+    assert student_turn["confidence_before"] == 4
+    assert student_turn["student_response"] == "24 square metres"
+    assert student_turn["student_work"] == "4 times 6"
 
 
 def test_solution_analysis_returns_conservative_invalid_diagnosis() -> None:

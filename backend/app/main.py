@@ -421,6 +421,8 @@ class TutorRequest(BaseModel):
     curriculum_profile: str = "in-ncert-cbse"
     topic: str = "adding-unlike-fractions"
     student_response: str | None = None
+    student_work: str | None = Field(default=None, max_length=4000)
+    confidence_before: int | None = Field(default=None, ge=1, le=5)
     hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"] = "nudge"
 
 
@@ -654,8 +656,10 @@ class SolutionChallengeRequest(BaseModel):
 
 class TutorSessionRequest(BaseModel):
     topic: str = "adding-unlike-fractions"
-    message: str
+    message: str = Field(min_length=1, max_length=4000)
     student_response: str | None = None
+    student_work: str | None = Field(default=None, max_length=4000)
+    confidence_before: int | None = Field(default=None, ge=1, le=5)
     misconception: str | None = None
     hint_level: Literal["nudge", "concept_hint", "worked_step", "full_solution"] = "nudge"
     session_id: str | None = None
@@ -1212,6 +1216,11 @@ def tutor_explain(
         )
 
     fallback = reviewed_fraction_fallback(request.topic, request.student_response)
+    fallback_notice = (
+        "general-question fallback"
+        if request.topic == "uploaded-question"
+        else "topic-specific fallback"
+    )
     if level == "nudge":
         fallback = (
             "What is the question asking you to find? Which quantity or operation "
@@ -1248,7 +1257,10 @@ def tutor_explain(
                         "role": "user",
                         "content": (
                             f"Topic: {request.topic}\nQuestion: {request.message}\n"
-                            f"Student attempt: {request.student_response or 'not supplied'}"
+                            f"Student answer: {request.student_response or 'not supplied'}\n"
+                            f"Student working: {request.student_work or 'not supplied'}\n"
+                            f"Confidence before solving: "
+                            f"{request.confidence_before or 'not supplied'}"
                         ),
                     },
                 ],
@@ -1265,7 +1277,7 @@ def tutor_explain(
                 source = "reviewed_fallback"
                 notice = (
                     "Groq returned no safe hint or included an unverified calculation; "
-                    "using a topic-specific fallback."
+                    f"using a {fallback_notice}."
                 )
         except (
             APIError,
@@ -1277,10 +1289,10 @@ def tutor_explain(
             TimeoutError,
         ):
             source = "reviewed_fallback"
-            notice = "Groq was unavailable; using a topic-specific fallback."
+            notice = f"Groq was unavailable; using a {fallback_notice}."
     else:
         source = "reviewed_fallback"
-        notice = "Groq is not configured; using a topic-specific fallback."
+        notice = f"Groq is not configured; using a {fallback_notice}."
 
     return TutorResponse(
         answer=fallback,
@@ -1326,6 +1338,8 @@ def tutor_session_turn(
             "role": "student",
             "message": request.message,
             "student_response": request.student_response,
+            "student_work": request.student_work,
+            "confidence_before": request.confidence_before,
             "misconception": request.misconception,
             "hint_level": request.hint_level,
         }
@@ -1343,6 +1357,8 @@ def tutor_session_turn(
             curriculum_profile=current_user.curriculum_profile_id,
             topic=request.topic,
             student_response=request.student_response,
+            student_work=request.student_work,
+            confidence_before=request.confidence_before,
             hint_level=request.hint_level,
         ),
         current_user=current_user,

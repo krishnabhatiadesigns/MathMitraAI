@@ -78,11 +78,11 @@ describe("LearningPage repeated-mistake alert", () => {
       }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "2/5" }));
+    fireEvent.click(screen.getByRole("button", { name: "5" }));
     fireEvent.change(
       screen.getByLabelText("Show your mathematical working (optional)"),
       { target: { value: "1/2 + 1/3 = 2/5" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "5" }));
     fireEvent.click(screen.getByRole("button", { name: "Submit response" }));
 
     const alert = await screen.findByRole("dialog", {
@@ -210,6 +210,10 @@ describe("LearningPage repeated-mistake alert", () => {
       }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "2/5" }));
+    expect(
+      screen.queryByLabelText(/Upload a photo or PDF of your working/),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "5" }));
     fireEvent.click(screen.getByLabelText(/Store my upload temporarily for OCR/));
     const file = new File(["image-bytes"], "working.png", { type: "image/png" });
     fireEvent.change(screen.getByLabelText(/Upload a photo or PDF/), {
@@ -237,5 +241,83 @@ describe("LearningPage repeated-mistake alert", () => {
       working_upload_ids: string[];
     };
     expect(submitted.working_upload_ids).toEqual(["upload-1"]);
+  });
+
+  it("scans a question without a topic, then records confidence before answer and working", async () => {
+    localStorage.setItem("mathmitra_token", "student-token");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      void init;
+      const url = String(input);
+      let body: unknown = {};
+      if (url.endsWith("/curriculum/concepts")) {
+        body = { concepts: [{ id: "adding-unlike-fractions", name: "Adding fractions" }] };
+      } else if (url.endsWith("/curriculum/graph")) {
+        body = { nodes: [] };
+      } else if (url.endsWith("/auth/me")) {
+        body = { current_concept_id: null };
+      } else if (url.endsWith("/student/revision-plan")) {
+        body = { entries: [] };
+      } else if (url.endsWith("/ocr/scan")) {
+        body = {
+          lines: [
+            {
+              line_id: "line-1",
+              latex: "A garden is 4 m by 6 m. What is its area?",
+              confidence: 0.9,
+              bbox: { x: 0, y: 0, width: 10, height: 10 },
+              confirmed: false,
+            },
+          ],
+        };
+      } else if (url.endsWith("/tutor/session")) {
+        body = {
+          answer: "Which measurements should you multiply?",
+          source: "reviewed_fallback",
+          uncertainty_notice: "This is a hint, not a verified score.",
+          hint_level: "nudge",
+          session_id: "tutor-session-1",
+        };
+      }
+      return { ok: true, json: async () => body } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <MemoryRouter>
+        <LearningPage />
+      </MemoryRouter>,
+    );
+
+    const file = new File(["question-image"], "question.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText(/Upload a question image or PDF/), {
+      target: { files: [file] },
+    });
+    await screen.findByDisplayValue("A garden is 4 m by 6 m. What is its area?");
+    fireEvent.change(screen.getByLabelText("Your answer"), {
+      target: { value: "24 square metres" },
+    });
+    expect(
+      screen.queryByLabelText(/Upload a photo or PDF of your working/),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "4" }));
+    expect(
+      screen.getByLabelText(/Upload a photo or PDF of your working/),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Your working (optional)"), {
+      target: { value: "4 times 6" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Get a Socratic hint" }));
+
+    expect(await screen.findByText("Which measurements should you multiply?")).toBeInTheDocument();
+    const tutorCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/tutor/session"),
+    );
+    expect(tutorCall).toBeDefined();
+    expect(JSON.parse(String(tutorCall?.[1]?.body))).toMatchObject({
+      topic: "uploaded-question",
+      message: "A garden is 4 m by 6 m. What is its area?",
+      student_response: "24 square metres",
+      student_work: "4 times 6",
+      confidence_before: 4,
+    });
   });
 });

@@ -289,6 +289,11 @@ h2 { margin: 0; font-size: 29px; letter-spacing: -1.2px; }
 .workspace-header { display: flex; align-items: center; justify-content: space-between; min-height: 74px; border-bottom: 1px solid #e1e9e3; }
 .workspace-header nav { display: flex; gap: 15px; }
 .workspace-card { display: grid; gap: 16px; margin: 28px 0; border: 1px solid #dce8df; border-radius: 16px; padding: clamp(20px, 4vw, 40px); background: #fff; box-shadow: 0 14px 40px #29453b0b; }
+.uploaded-question-panel { display: grid; gap: 10px; border: 1px solid #dfeae3; border-radius: 12px; padding: 16px; background: #f8fbf8; }
+.uploaded-question-panel h2 { margin: 0; }
+.uploaded-question-panel p { margin: 0; color: #65766f; font-size: 12px; }
+.uploaded-question-panel input[type="file"] { max-width: 100%; }
+.uploaded-question-panel .workspace-feedback { padding-top: 6px; }
 .workspace-card h1 { margin: 0; color: #274238; font-size: clamp(24px, 4vw, 38px); }
 .workspace-card h2 { margin: 18px 0 8px; color: #274238; font-size: 18px; }
 .workspace-card label { display: grid; gap: 6px; color: #65766f; font-size: 11px; font-weight: 700; }
@@ -389,6 +394,7 @@ footer { display: flex; justify-content: space-between; padding: 20px 0 25px; bo
 :root[data-theme="dark"] .visual-section,
 :root[data-theme="dark"] .ocr-section,
 :root[data-theme="dark"] .workspace-card { border-color: #263a32; }
+:root[data-theme="dark"] .uploaded-question-panel { border-color: #2b4036; background: #14201b; }
 :root[data-theme="dark"] .profile-card,
 :root[data-theme="dark"] .feature-card,
 :root[data-theme="dark"] .assessment-card,
@@ -407,6 +413,7 @@ footer { display: flex; justify-content: space-between; padding: 20px 0 25px; bo
 :root[data-theme="dark"] .workspace-card input,
 :root[data-theme="dark"] .workspace-card select,
 :root[data-theme="dark"] .workspace-card textarea { border-color: #3a5147; background: #101916; color: #e7f2ec; }
+:root[data-theme="dark"] .uploaded-question-panel p { color: #b6c8bf; }
 :root[data-theme="dark"] .feature-card { border-color: #2b4036; background: #18251f; }
 :root[data-theme="dark"] .feature-card-title { color: #e7f2ec; }
 :root[data-theme="dark"] .feature-icon { background: color-mix(in srgb, var(--feature-accent) 20%, #18251f); }
