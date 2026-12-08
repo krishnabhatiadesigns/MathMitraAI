@@ -185,6 +185,8 @@ h2 { margin: 0; font-size: 29px; letter-spacing: -1.2px; }
 .disclaimer { margin: 18px 0 0; color: #89938f; font-size: 11px; }
 .notice { border: 1px solid #edd9d4; border-radius: 9px; padding: 15px; color: #8a4f48; background: #fff8f6; font-size: 13px; }
 .assessment-section { padding: 42px 0; border-top: 1px solid #e8ece8; }
+.assessment-working-flow { margin-top: 20px; padding: 18px 0 0; border-top: 1px solid #e6ece7; }
+.assessment-upload-prompt { margin: 18px 0 0; border-top: 1px solid #e6ece7; padding-top: 14px; color: #65766f; font-size: 12px; }
 .assessment-card { min-height: 210px; border: 1px solid #dde8e1; border-radius: 14px; background: #fff; box-shadow: 0 14px 40px #29453b0b; }
 .assessment-start { min-height: 210px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 32px; }
 .assessment-kicker { color: #16836f; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
@@ -405,6 +407,7 @@ footer { display: flex; justify-content: space-between; padding: 20px 0 25px; bo
 :root[data-theme="dark"] .workspace-card,
 :root[data-theme="dark"] .demo-grid article { background: #18251f; }
 :root[data-theme="dark"] .workspace-page { background: #101916; }
+:root[data-theme="dark"] .assessment-upload-prompt { color: #b6c8bf; }
 :root[data-theme="dark"] .workspace-card h1,
 :root[data-theme="dark"] .workspace-card h2,
 :root[data-theme="dark"] h1,

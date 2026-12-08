@@ -271,7 +271,6 @@ export default function HomePage() {
   const [ocrLoading, setOcrLoading] = useState(false);
   const [solutionAnalysisId, setSolutionAnalysisId] = useState("");
   const [solutionChallenge, setSolutionChallenge] = useState("");
-  const [ocrTopic, setOcrTopic] = useState("");
   const registrationProfiles = profiles.filter(
     (profile) => profile.status === "prototype",
   );
@@ -516,6 +515,14 @@ export default function HomePage() {
     setAssessmentResult(null);
     setSelectedAssessmentAnswer("");
     setAssessmentConfidence(null);
+    setOcrFile(null);
+    setOcrFiles([]);
+    setOcrLines([]);
+    setVerifiedLines([]);
+    setSolutionLineAnalyses([]);
+    setSolutionAnalysisId("");
+    setSolutionChallenge("");
+    setOcrNotice("");
     try {
       const response = await fetch("/api/v1/assessments/start", {
         method: "POST",
@@ -559,6 +566,10 @@ export default function HomePage() {
           assessment_id: assessmentId,
           question_id: assessmentQuestion.id,
           response,
+          working_text:
+            ocrLines.length > 0 && ocrLines.every((line) => line.confirmed)
+              ? ocrLines.map((line) => line.latex).join("\n")
+              : null,
           confidence_before: confidenceBefore,
         }),
       });
@@ -599,6 +610,14 @@ export default function HomePage() {
       }
       setSelectedAssessmentAnswer("");
       setAssessmentConfidence(null);
+      setOcrFile(null);
+      setOcrFiles([]);
+      setOcrLines([]);
+      setVerifiedLines([]);
+      setSolutionLineAnalyses([]);
+      setSolutionAnalysisId("");
+      setSolutionChallenge("");
+      setOcrNotice("");
     } catch {
       setAssessmentFeedback("An answer could not be recorded. Please try again.");
     } finally {
@@ -674,8 +693,12 @@ export default function HomePage() {
   }
 
   async function checkSolutionImage() {
-    if (!ocrTopic) {
-      setOcrNotice("Choose a topic before uploading your working.");
+    if (
+      !assessmentQuestion
+      || !selectedAssessmentAnswer
+      || assessmentConfidence === null
+    ) {
+      setOcrNotice("Answer the question and select your confidence before uploading working.");
       return;
     }
     if (!authToken) {
@@ -687,10 +710,11 @@ export default function HomePage() {
       return;
     }
     setOcrLoading(true);
+    setOcrLines([]);
     setVerifiedLines([]);
     setSolutionLineAnalyses([]);
     setSolutionAnalysisId("");
-    setSolutionLineAnalyses([]);
+    setOcrNotice("");
     try {
       const formData = new FormData();
       const selectedFiles = ocrFiles.length > 0 ? ocrFiles : [ocrFile].filter((file): file is File => Boolean(file));
@@ -737,8 +761,12 @@ export default function HomePage() {
   }
 
   async function verifySolutionSteps() {
-    if (!ocrTopic) {
-      setOcrNotice("Choose a topic before verifying solution steps.");
+    if (
+      !assessmentQuestion
+      || !selectedAssessmentAnswer
+      || assessmentConfidence === null
+    ) {
+      setOcrNotice("Answer the question and select your confidence before verifying working.");
       return;
     }
     if (!authToken) {
@@ -771,7 +799,7 @@ export default function HomePage() {
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          topic: ocrTopic,
+          topic: assessmentQuestion.concept_id,
           lines: ocrLines,
         }),
       });
@@ -1346,13 +1374,26 @@ export default function HomePage() {
                   <button
                     type="button"
                     key={option}
-                    disabled={assessmentLoading}
+                    disabled={assessmentLoading || ocrLoading}
                     className={
                       selectedAssessmentAnswer === option
                         ? "answer-selected"
                         : ""
                     }
-                    onClick={() => setSelectedAssessmentAnswer(option)}
+                    onClick={() => {
+                      if (selectedAssessmentAnswer !== option) {
+                        setAssessmentConfidence(null);
+                        setOcrFile(null);
+                        setOcrFiles([]);
+                        setOcrLines([]);
+                        setVerifiedLines([]);
+                        setSolutionLineAnalyses([]);
+                        setSolutionAnalysisId("");
+                        setSolutionChallenge("");
+                        setOcrNotice("");
+                      }
+                      setSelectedAssessmentAnswer(option);
+                    }}
                   >
                     {option}
                   </button>
@@ -1372,6 +1413,7 @@ export default function HomePage() {
                         type="button"
                         key={confidence}
                         aria-pressed={assessmentConfidence === confidence}
+                        disabled={assessmentLoading || ocrLoading}
                         onClick={() => setAssessmentConfidence(confidence)}
                       >
                         {confidence}
@@ -1379,22 +1421,6 @@ export default function HomePage() {
                     ))}
                   </div>
                   <small>1 = guessing · 5 = very sure</small>
-                  <button
-                    className="primary-link assessment-button"
-                    type="button"
-                    disabled={assessmentLoading || assessmentConfidence === null}
-                    onClick={() => {
-                      if (assessmentConfidence !== null) {
-                        void submitAnswer(
-                          selectedAssessmentAnswer,
-                          assessmentConfidence,
-                        );
-                      }
-
-                    }}
-                  >
-                    Submit answer
-                  </button>
                 </div>
               )}
               {assessmentFeedback && (
@@ -1434,10 +1460,8 @@ export default function HomePage() {
               </button>
             </div>
           ) : null}
-        </div>
-      </section>
-
-      <section className="ocr-section" id="solution-check">
+        {assessmentQuestion && selectedAssessmentAnswer && assessmentConfidence !== null ? (
+      <section className="ocr-section assessment-working-flow" id="solution-check">
         <div className="section-heading">
           <div>
             <p className="eyebrow">Recognize and verify</p>
@@ -1450,16 +1474,23 @@ export default function HomePage() {
         </div>
         <div className="ocr-grid">
           <div className="ocr-upload">
-            <label htmlFor="solution-topic">Topic to analyze</label>
-            <select
-              className="ocr-topic-select"
-              id="solution-topic"
-              value={ocrTopic}
+            <p>
+              <strong>Question topic:</strong>{" "}
+              {concepts.find((concept) => concept.id === assessmentQuestion?.concept_id)?.name
+                ?? assessmentQuestion?.concept_id}
+            </p>
+            <label htmlFor="solution-image">Solution photo, screenshot or PDF</label>
+            <input
+              key={assessmentQuestion?.id}
+              id="solution-image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              multiple
               disabled={ocrLoading}
               onChange={(event) => {
-                setOcrTopic(event.target.value);
-                setOcrFile(null);
-                setOcrFiles([]);
+                const files = Array.from(event.target.files ?? []);
+                setOcrFiles(files);
+                setOcrFile(files[0] ?? null);
                 setOcrLines([]);
                 setVerifiedLines([]);
                 setSolutionLineAnalyses([]);
@@ -1467,56 +1498,32 @@ export default function HomePage() {
                 setSolutionChallenge("");
                 setOcrNotice("");
               }}
+            />
+            <p>JPEG, PNG, WebP or PDF · PDF: up to 10 pages and 20 MB · images: up to 10 MB each</p>
+            <button
+              className="primary-link tutor-button"
+              type="button"
+              onClick={() => void checkSolutionImage()}
+              disabled={ocrLoading}
             >
-              <option value="">Choose a topic before uploading</option>
-              {concepts.map((concept) => (
-                <option key={concept.id} value={concept.id}>{concept.name}</option>
-              ))}
-            </select>
-            {ocrTopic ? (
-              <>
-                <label htmlFor="solution-image">Solution photo, screenshot or PDF</label>
-                <input
-                  key={ocrTopic}
-                  id="solution-image"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  multiple
-                  onChange={(event) => {
-                    const files = Array.from(event.target.files ?? []);
-                    setOcrFiles(files);
-                    setOcrFile(files[0] ?? null);
-                  }}
-                />
-                <p>JPEG, PNG, WebP or PDF · PDF: up to 10 pages and 20 MB · images: up to 10 MB each</p>
-                <button
-                  className="primary-link tutor-button"
-                  type="button"
-                  onClick={() => void checkSolutionImage()}
-                  disabled={ocrLoading}
-                >
-                  {ocrLoading ? "Scanning..." : "Scan solution"}
-                </button>
-                {ocrLines.length > 0 && (
-                  <button
-                    className="reset-button"
-                    type="button"
-                    onClick={() => void verifySolutionSteps()}
-                    disabled={ocrLoading}
-                  >
-                    Verify confirmed steps
-                  </button>
-                )}
-              </>
-            ) : (
-              <p role="status">Choose a math topic to enable the working upload.</p>
+              {ocrLoading ? "Scanning..." : "Scan solution"}
+            </button>
+            {ocrLines.length > 0 && (
+              <button
+                className="reset-button"
+                type="button"
+                onClick={() => void verifySolutionSteps()}
+                disabled={ocrLoading}
+              >
+                Verify confirmed steps
+              </button>
             )}
           </div>
           <div className="ocr-result">
             {ocrLines.length === 0 ? (
               <div className="tutor-empty">
                 <span aria-hidden="true">Aa</span>
-                <p>{ocrNotice || (ocrTopic ? "Upload a solution image to begin." : "Choose a topic before uploading your working.")}</p>
+                <p>{ocrNotice || "Upload a solution image to begin."}</p>
               </div>
             ) : (
               <div className="ocr-lines">
@@ -1639,6 +1646,38 @@ export default function HomePage() {
             )}
           </div>
         </div>
+        </section>
+        ) : (
+          <p className="assessment-upload-prompt" id="solution-check">
+            {assessmentQuestion
+              ? "Answer the question and select your confidence to upload working for this question."
+              : "Start a diagnostic question to upload working linked to that question."}
+          </p>
+        )}
+        {selectedAssessmentAnswer && assessmentConfidence !== null && (
+          <>
+            {ocrLines.length > 0 && !ocrLines.every((line) => line.confirmed) && (
+              <p className="assessment-upload-prompt" role="status">
+                Confirm each scanned working line before submitting your answer.
+              </p>
+            )}
+            <button
+              className="primary-link assessment-button"
+              type="button"
+              disabled={
+                assessmentLoading
+                || ocrLoading
+                || (ocrLines.length > 0 && !ocrLines.every((line) => line.confirmed))
+              }
+              onClick={() => {
+                void submitAnswer(selectedAssessmentAnswer, assessmentConfidence);
+              }}
+            >
+              Submit answer
+            </button>
+          </>
+        )}
+      </div>
       </section>
 
       <section className="tutor-section" id="tutor">

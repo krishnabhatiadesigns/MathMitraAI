@@ -107,11 +107,10 @@ describe("MathMitra application shell", () => {
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/demo/student");
     });
     expect(screen.queryByLabelText("Solution photo, screenshot or PDF")).not.toBeInTheDocument();
-    expect(screen.getByText("Choose a math topic to enable the working upload.")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Topic to analyze"), {
-      target: { value: "adding-unlike-fractions" },
-    });
-    expect(screen.getByLabelText("Solution photo, screenshot or PDF")).toBeInTheDocument();
+    expect(
+      screen.getByText("Start a diagnostic question to upload working linked to that question."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Topic to analyze")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Rotation")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Brightness/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Trim edges/)).not.toBeInTheDocument();
@@ -134,5 +133,102 @@ describe("MathMitra application shell", () => {
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/demo/student");
       expect(fetchMock).toHaveBeenCalledWith("/api/v1/demo/teacher");
     });
+  });
+
+  it("shows question working upload after confidence and uses the answered question topic", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith("/curriculum/concepts")
+        ? {
+            concepts: [
+              {
+                id: "adding-unlike-fractions",
+                name: "Adding fractions",
+                description: "Use a common denominator.",
+                educational_level: "middle",
+                difficulty: "application",
+                prerequisites: [],
+                related_concepts: [],
+              },
+              {
+                id: "equivalent-fractions",
+                name: "Equivalent fractions",
+                description: "Equal fractions represent the same value.",
+                educational_level: "middle",
+                difficulty: "foundation",
+                prerequisites: [],
+                related_concepts: [],
+              },
+            ],
+          }
+        : url.endsWith("/curriculum/profiles")
+          ? {
+              profiles: [
+                {
+                  id: "in-ncert-cbse",
+                  name: "India - NCERT/CBSE aligned",
+                  region: "India",
+                  status: "prototype",
+                  version: "0.1.0",
+                  content_review: "Prototype profile.",
+                  levels: ["middle"],
+                },
+              ],
+            }
+          : url.endsWith("/health")
+            ? { status: "ok", service: "mathmitra-api" }
+            : url.endsWith("/demo/student")
+              ? {
+                  demonstration: true,
+                  name: "Demo Student",
+                  curriculum_profile_id: "in-ncert-cbse",
+                  educational_level: "middle",
+                  weak_concepts: [],
+                  recent_assessments: [],
+                }
+              : url.endsWith("/demo/teacher")
+                ? {
+                    demonstration: true,
+                    student_count: 0,
+                    assessments_completed: 0,
+                    average_score: 0,
+                    common_weak_concepts: [],
+                  }
+                : url.endsWith("/assessments/start")
+                  ? {
+                      assessment_id: "assessment-1",
+                      owner_token: "owner-token",
+                      question: {
+                        id: "equivalent-1",
+                        concept_id: "equivalent-fractions",
+                        difficulty: "foundation",
+                        prompt: "Which fraction is equivalent to 1/2?",
+                        options: ["2/4", "2/3"],
+                        visual: null,
+                      },
+                    }
+                  : {};
+      return { ok: true, json: async () => body } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState({}, "", "/");
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Start diagnostic" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "2/4" }),
+    );
+    expect(
+      screen.queryByLabelText("Solution photo, screenshot or PDF"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "4" }));
+
+    expect(
+      await screen.findByLabelText("Solution photo, screenshot or PDF"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Question topic:").parentElement).toHaveTextContent(
+      "Equivalent fractions",
+    );
+    expect(screen.queryByLabelText("Topic to analyze")).not.toBeInTheDocument();
   });
 });
